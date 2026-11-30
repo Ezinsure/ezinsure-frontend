@@ -18,7 +18,9 @@ import {
   EXTERNAL_VET_REVIEW_STAGES,
   DEFAULT_COMPANY_COMMISSION_PERCENT,
   summarizeCommissionLines,
+  type LineVerificationStatus,
 } from './domain';
+import { resolveLineVerificationStatus } from './line-verification';
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object'
@@ -133,6 +135,10 @@ function mapLineStatus(value: unknown): ExternalVetLineStatus {
   return 'PENDING_REVIEW';
 }
 
+function mapVerificationStatus(value: unknown): LineVerificationStatus {
+  return resolveLineVerificationStatus(value);
+}
+
 function mapReviewStage(value: unknown): ExternalVetReviewStage {
   const stage = asString(value).toUpperCase();
   if ((EXTERNAL_VET_REVIEW_STAGES as readonly string[]).includes(stage)) {
@@ -225,6 +231,10 @@ function mapLine(raw: unknown, index = 0): ExternalVetCommissionLine {
     companyCommission: asNumber(row.companyCommission),
     lineStatus,
     reviewEvents,
+    verificationStatus: mapVerificationStatus(row.verificationStatus),
+    verifiedAt: asOptionalString(row.verifiedAt),
+    verifiedByName: asOptionalString(row.verifiedByName),
+    verificationNote: asOptionalString(row.verificationNote),
     agent: asOptionalString(row.agent),
     userName: asOptionalString(row.userName),
   };

@@ -80,6 +80,13 @@ export const EXTERNAL_VET_COMMISSION_ENDPOINTS = {
   bulkReviewLines: (batchId: string): string =>
     `${BASE}/batches/${batchId}/lines/review`,
 
+  /**
+   * Set chip/contract verification on a line.
+   * Body: `{ status, note? }` where status is UNVERIFIED | VERIFIED_IN_SONARWA | NOT_FOUND | FRAUD_SUSPECT
+   */
+  setLineVerification: (batchId: string, lineId: string): string =>
+    `${BASE}/batches/${batchId}/lines/${lineId}/verification`,
+
   initiatePayment: (id: string): string =>
     `${BASE}/batches/${id}/initiatePayment`,
 
