@@ -1,14 +1,18 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { formatMoney } from '@/utils/money';
+import { DataExportActions } from '@/components/ui/data-export-actions';
+import { useToast } from '@/components/ui/toast';
 import { useFinanceLedgerApi } from '../api/use-finance-ledger-api';
 import { useAsyncResource } from '../hooks/use-async-resource';
+import type { LedgerLine, Payout } from '../domain';
 import { Drawer } from '../ui/drawer';
 import { ErrorState } from '../ui/state-panels';
 import { formatLocalDate, formatLocalDateTime } from '../ui/format-local-date';
 import { MoneyCell } from '../ui/money-cell';
 import { Skeleton } from '../ui/skeleton';
+import { exportPayoutVetsToExcel, exportPayoutVetsToPdf } from './payout-export';
 import { PayoutStatusChip } from './payout-status-chip';
 
 interface PayoutDetailDrawerProps {
@@ -16,6 +20,56 @@ interface PayoutDetailDrawerProps {
   onClose: () => void;
   onMarkPaid: () => void;
   onCancel: () => void;
+}
+
+function LinesSection({
+  lines,
+  loading,
+  error,
+  onRetry,
+}: {
+  lines: LedgerLine[] | undefined;
+  loading: boolean;
+  error: string | undefined;
+  onRetry: () => void;
+}) {
+  if (error) return <ErrorState message={error} onRetry={onRetry} />;
+  if (loading || !lines) return <Skeleton className="h-32 w-full" />;
+  if (!lines.length) {
+    return <p className="text-sm text-slate-500">No lines on this payout.</p>;
+  }
+
+  return (
+    <div className="max-h-64 overflow-auto rounded-xl border border-slate-200">
+      <table className="min-w-full text-left text-sm">
+        <caption className="sr-only">Lines included in this payout</caption>
+        <thead className="sticky top-0 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <tr>
+            <th className="px-3 py-2 font-medium">Contract</th>
+            <th className="px-3 py-2 font-medium">Chip / tag</th>
+            <th className="px-3 py-2 font-medium">Client</th>
+            <th className="px-3 py-2 font-medium">Vet</th>
+            <th className="px-3 py-2 font-medium text-right">Vet commission</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {lines.map((line) => (
+            <tr key={line.id} className="hover:bg-slate-50/80">
+              <td className="px-3 py-2 font-mono text-slate-900">{line.contractNumber}</td>
+              <td className="px-3 py-2 font-mono text-xs text-slate-600">
+                {line.microchipNumber?.trim() || '—'}
+              </td>
+              <td className="px-3 py-2 text-slate-800">{line.clientName}</td>
+              <td className="px-3 py-2 text-slate-700">{line.vet.name}</td>
+              <td className="px-3 py-2">
+                <MoneyCell value={line.vetCommission} className="font-medium" />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function DetailBody({
@@ -28,16 +82,54 @@ function DetailBody({
   onCancel: () => void;
 }) {
   const api = useFinanceLedgerApi();
+  const { showToast } = useToast();
+  const [exportError, setExportError] = useState<string>();
+
   const payoutFetcher = useCallback(
     (signal: AbortSignal) => api.getPayout(payoutId, { signal }),
     [api, payoutId],
   );
   const vetsFetcher = useCallback(
-    (signal: AbortSignal) => api.listPayoutVets(payoutId, { pageSize: 100, sort: '-amount' }, { signal }),
+    (signal: AbortSignal) =>
+      api.listPayoutVets(payoutId, { pageSize: 100, sort: '-amount' }, { signal }),
     [api, payoutId],
   );
+  const linesFetcher = useCallback(
+    (signal: AbortSignal) =>
+      api.listLines(
+        {
+          module: 'livestock',
+          payoutId,
+          pageSize: 100,
+          sort: 'contractNumber',
+        },
+        { signal },
+      ),
+    [api, payoutId],
+  );
+
   const payout = useAsyncResource(payoutFetcher);
   const vets = useAsyncResource(vetsFetcher);
+  const lines = useAsyncResource(linesFetcher);
+
+  const runExport = async (kind: 'excel' | 'pdf') => {
+    setExportError(undefined);
+    if (!payout.data || !vets.data) return;
+    if (payout.data.status !== 'PREPARED') {
+      setExportError('Only prepared payouts can be exported for payment.');
+      return;
+    }
+    try {
+      const input = { payout: payout.data, vets: vets.data.data };
+      if (kind === 'excel') await exportPayoutVetsToExcel(input);
+      else await exportPayoutVetsToPdf(input);
+      showToast(`Exported ${vets.data.data.length} vet payment row(s).`, 'success');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Export failed.';
+      setExportError(message);
+      showToast(message, 'error');
+    }
+  };
 
   if (payout.error) return <ErrorState message={payout.error} onRetry={payout.reload} />;
   if (payout.loading || !payout.data) {
@@ -49,7 +141,8 @@ function DetailBody({
     );
   }
 
-  const row = payout.data;
+  const row: Payout = payout.data;
+  const canExport = row.status === 'PREPARED' && Boolean(vets.data?.data.length);
 
   return (
     <>
@@ -99,7 +192,7 @@ function DetailBody({
       </dl>
 
       {row.status === 'PREPARED' ? (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onMarkPaid}
@@ -114,8 +207,34 @@ function DetailBody({
           >
             Cancel payout
           </button>
+          <DataExportActions
+            disabled={!canExport || vets.loading}
+            onExportExcel={() => runExport('excel')}
+            onExportPdf={() => runExport('pdf')}
+            excelLabel="Export payment Excel"
+            pdfLabel="Export payment PDF"
+          />
         </div>
       ) : null}
+      {exportError ? <p className="text-xs text-rose-600">{exportError}</p> : null}
+      {row.status === 'PREPARED' ? (
+        <p className="text-xs text-slate-500">
+          Review every line below, then export one row per vet for bank / mobile-money payment.
+        </p>
+      ) : null}
+
+      <section aria-label="Lines in this payout" className="space-y-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Lines in this payout
+          {lines.data ? ` (${lines.data.data.length})` : ''}
+        </h3>
+        <LinesSection
+          lines={lines.data?.data}
+          loading={lines.loading}
+          error={lines.error}
+          onRetry={lines.reload}
+        />
+      </section>
 
       <section aria-label="Vets in this payout">
         <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Vets</h3>
@@ -131,7 +250,10 @@ function DetailBody({
                   <p className="font-medium text-slate-900">{vet.name}</p>
                   <p className="text-xs text-slate-500">
                     {vet.lineCount} line{vet.lineCount === 1 ? '' : 's'}
-                    {vet.paymentReference ? ` · ${vet.paymentReference}` : ''}
+                    {vet.phoneNumber ? ` · ${vet.phoneNumber}` : ''}
+                    {vet.bankName ? ` · ${vet.bankName}` : ''}
+                    {vet.bankAccountNumber ? ` · ${vet.bankAccountNumber}` : ''}
+                    {vet.paymentReference ? ` · ref ${vet.paymentReference}` : ''}
                   </p>
                 </div>
                 <MoneyCell value={vet.amount} className="shrink-0 font-medium" />
