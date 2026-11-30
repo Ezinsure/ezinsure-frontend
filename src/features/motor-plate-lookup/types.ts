@@ -44,7 +44,13 @@ export interface PlateLookupResult {
   vehicle?: PlateLookupVehicleMeta;
   stats: PlateLookupStats;
   applications: PlateLookupApplicationRow[];
+  /** Active / issued cover with insuranceEndAt ≥ today (latest end wins). */
+  currentApplication: PlateLookupApplicationRow | null;
+  /** Remaining applications (newest first). */
+  previousApplications: PlateLookupApplicationRow[];
 }
+
+export type PlateLookupReminderRecipient = 'client' | 'agent';
 
 export interface PlateLookupQuery {
   plateNumber: string;

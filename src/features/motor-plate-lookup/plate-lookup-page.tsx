@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Bell,
   Calendar,
   Car,
   DollarSign,
@@ -23,7 +24,7 @@ import { formatPoliceNumberForExport } from '@/utils/police-number';
 import { MotorApplicationDetailsModal } from '@/features/admin-motor-applications/motor-application-details-modal';
 import { MotorApplicationStatusBadge } from '@/features/admin-motor-applications/motor-application-status-badge';
 import type { Application } from '@/features/admin-motor-applications/types';
-import { fetchPlateLookup } from './plate-lookup-api';
+import { fetchPlateLookup, sendPlateLookupReminders } from './plate-lookup-api';
 import {
   exportPlateLookupToExcel,
   exportPlateLookupToPdf,
@@ -101,7 +102,12 @@ export default function PlateLookupPage({
   const [currentPage, setCurrentPage] = useState(1);
   const [viewingApplication, setViewingApplication] =
     useState<Application | null>(null);
+  const [reminderBusy, setReminderBusy] = useState<string | null>(null);
   const itemsPerPage = 12;
+  const canSendReminders =
+    viewRole === 'finance' ||
+    viewRole === 'admin' ||
+    viewRole === 'super_admin';
 
   useEffect(() => {
     setStartDate(getFirstDayOfMonth());
@@ -159,11 +165,52 @@ export default function PlateLookupPage({
   }, []);
 
   const applications = result?.applications ?? [];
+  const currentApplication = result?.currentApplication ?? null;
+  const previousApplications = result?.previousApplications ?? applications;
   const stats = result?.stats ?? EMPTY_STATS;
-  const totalPages = Math.max(1, Math.ceil(applications.length / itemsPerPage));
-  const paginatedApplications = applications.slice(
+  const totalPages = Math.max(
+    1,
+    Math.ceil(previousApplications.length / itemsPerPage),
+  );
+  const paginatedApplications = previousApplications.slice(
     (currentPage - 1) * itemsPerPage,
     currentPage * itemsPerPage,
+  );
+
+  const sendReminders = useCallback(
+    async (
+      applicationId: string,
+      recipients: Array<'client' | 'agent'>,
+    ) => {
+      if (!token) {
+        showToast('You must be signed in to send reminders', 'error');
+        return;
+      }
+      if (!canSendReminders) {
+        showToast('Only finance and admin can send plate reminders', 'error');
+        return;
+      }
+      setReminderBusy(`${applicationId}:${recipients.join(',')}`);
+      try {
+        const outcome = await sendPlateLookupReminders(token, {
+          applicationId,
+          recipients,
+        });
+        showToast(
+          outcome.message ||
+            `Reminder sent to ${recipients.join(' and ')} (${outcome.sent})`,
+          'success',
+        );
+      } catch (error) {
+        showToast(
+          error instanceof Error ? error.message : 'Failed to send reminder',
+          'error',
+        );
+      } finally {
+        setReminderBusy(null);
+      }
+    },
+    [canSendReminders, showToast, token],
   );
 
   useEffect(() => {
@@ -240,9 +287,9 @@ export default function PlateLookupPage({
             {copy.title}
           </h1>
           <p className="mt-2 max-w-3xl text-sm text-slate-600">
-            Search a vehicle plate number and review linked motor applications
-            for a date range — including who performed each application, net
-            premium totals, and amounts paid after payment verification.
+            Search a vehicle plate for its current cover and previous
+            applications. Finance and admin can send SMS reminders to the client
+            and agent using the same templates as expiring insurance.
           </p>
         </header>
 
@@ -412,15 +459,128 @@ export default function PlateLookupPage({
               />
             </section>
 
+            <section className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 shadow-sm sm:p-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-emerald-700">
+                    Current insurance
+                  </p>
+                  {currentApplication ? (
+                    <>
+                      <h2 className="mt-1 text-lg font-semibold text-slate-900">
+                        {currentApplication.applicationNumber}
+                      </h2>
+                      <p className="mt-1 text-sm text-slate-600">
+                        {currentApplication.clientName} ·{' '}
+                        {currentApplication.insuranceCategory}
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-700">
+                        <span>
+                          Ends{' '}
+                          <strong>
+                            {formatDateUTC(
+                              currentApplication.application.insuranceEndAt,
+                            ) || '—'}
+                          </strong>
+                        </span>
+                        <span>
+                          Client phone{' '}
+                          <strong>
+                            {currentApplication.application.client.phoneNumber ||
+                              '—'}
+                          </strong>
+                        </span>
+                        <span>
+                          Performed by{' '}
+                          <strong>
+                            {currentApplication.performedBy.name} (
+                            {performerKindLabel(
+                              currentApplication.performedBy.kind,
+                            )}
+                            )
+                          </strong>
+                        </span>
+                      </div>
+                      <div className="mt-3">
+                        <MotorApplicationStatusBadge
+                          status={currentApplication.status}
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-600">
+                      No active cover found for this plate in the selected range
+                      (issued/verified with end date still ahead).
+                    </p>
+                  )}
+                </div>
+                {currentApplication && canSendReminders ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(reminderBusy)}
+                      onClick={() =>
+                        void sendReminders(currentApplication._id, ['client'])
+                      }
+                    >
+                      {reminderBusy === `${currentApplication._id}:client` ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Bell className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Remind client
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={Boolean(reminderBusy)}
+                      onClick={() =>
+                        void sendReminders(currentApplication._id, ['agent'])
+                      }
+                    >
+                      {reminderBusy === `${currentApplication._id}:agent` ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Bell className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Remind agent
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={Boolean(reminderBusy)}
+                      onClick={() =>
+                        void sendReminders(currentApplication._id, [
+                          'client',
+                          'agent',
+                        ])
+                      }
+                    >
+                      {reminderBusy ===
+                      `${currentApplication._id}:client,agent` ? (
+                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Bell className="mr-1.5 h-3.5 w-3.5" />
+                      )}
+                      Remind both
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            </section>
+
             <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="flex flex-col gap-3 border-b border-slate-100 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Applications
+                    Previous applications
                   </h2>
                   <p className="text-xs text-slate-500">
-                    {applications.length} result
-                    {applications.length === 1 ? '' : 's'} for{' '}
+                    {previousApplications.length} prior result
+                    {previousApplications.length === 1 ? '' : 's'} for{' '}
                     <span className="font-mono font-medium text-slate-700">
                       {result.plateNumber}
                     </span>
@@ -434,13 +594,15 @@ export default function PlateLookupPage({
                 />
               </div>
 
-              {applications.length === 0 ? (
+              {previousApplications.length === 0 ? (
                 <div className="px-6 py-16 text-center">
                   <p className="text-sm font-medium text-slate-700">
-                    No applications found for this plate
+                    No previous applications for this plate
                   </p>
                   <p className="mt-1 text-sm text-slate-500">
-                    Try widening the date range or confirm the plate number.
+                    {applications.length === 0
+                      ? 'Try widening the date range or confirm the plate number.'
+                      : 'Only the current cover is on file for this search.'}
                   </p>
                 </div>
               ) : (

@@ -303,6 +303,63 @@ function readStatsFromPayload(
   };
 }
 
+function parseEndDate(value: string | undefined): Date | undefined {
+  if (!value?.trim()) return undefined;
+  const iso = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) {
+    const date = new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+function isCurrentCoverStatus(status: string): boolean {
+  const s = String(status).toLowerCase();
+  return (
+    s === ApplicationStatus.INSURANCE_ISSUED ||
+    s === ApplicationStatus.PAYMENT_VERIFIED ||
+    s === 'active' ||
+    s === 'issued'
+  );
+}
+
+/** Split plate history into current cover vs previous applications. */
+export function derivePlateLookupDossier(
+  applications: PlateLookupApplicationRow[],
+): {
+  currentApplication: PlateLookupApplicationRow | null;
+  previousApplications: PlateLookupApplicationRow[];
+} {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const ranked = applications
+    .map((app) => ({
+      app,
+      end: parseEndDate(app.application.insuranceEndAt),
+    }))
+    .filter(
+      (row) =>
+        row.end &&
+        row.end.getTime() >= today.getTime() &&
+        isCurrentCoverStatus(row.app.status),
+    )
+    .sort((a, b) => (b.end?.getTime() ?? 0) - (a.end?.getTime() ?? 0));
+
+  const currentApplication = ranked[0]?.app ?? null;
+  const previousApplications = applications
+    .filter((app) => app._id !== currentApplication?._id)
+    .slice()
+    .sort((a, b) => {
+      const aTime = new Date(a.submittedAt).getTime();
+      const bTime = new Date(b.submittedAt).getTime();
+      return (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
+    });
+
+  return { currentApplication, previousApplications };
+}
+
 export function parsePlateLookupResponse(
   payload: unknown,
   query: { plateNumber: string; startDate: string; endDate: string },
@@ -318,6 +375,16 @@ export function parsePlateLookupResponse(
   );
   const fallbackStats = computeStatsFromApplications(applications);
 
+  const derived = derivePlateLookupDossier(applications);
+  const currentFromApi = root.currentApplication
+    ? normalizePlateLookupApplication(root.currentApplication, plateNumber)
+    : null;
+  const previousFromApi = Array.isArray(root.previousApplications)
+    ? root.previousApplications.map((row) =>
+        normalizePlateLookupApplication(row, plateNumber),
+      )
+    : null;
+
   return {
     plateNumber,
     startDate: String(root.startDate ?? query.startDate),
@@ -325,5 +392,7 @@ export function parsePlateLookupResponse(
     vehicle: resolveVehicleMeta(payload, applications),
     stats: readStatsFromPayload(payload, fallbackStats),
     applications,
+    currentApplication: currentFromApi ?? derived.currentApplication,
+    previousApplications: previousFromApi ?? derived.previousApplications,
   };
 }
