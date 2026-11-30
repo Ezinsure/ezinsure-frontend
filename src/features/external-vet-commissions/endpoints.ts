@@ -115,4 +115,10 @@ export const EXTERNAL_VET_COMMISSION_ENDPOINTS = {
   getOverview: (): string => `${BASE}/overview`,
 
   getPerformance: (): string => `${BASE}/performance`,
+
+  /**
+   * Check microchips against prior open/settled claims (1-year / expiry rule).
+   * Body: `{ microchips: string[], excludeBatchId?: string }`
+   */
+  checkMicrochipConflicts: (): string => `${BASE}/microchips/checkConflicts`,
 } as const;
