@@ -67,6 +67,12 @@ import { LineStatusBadge } from './line-status-badge';
 import { LineVerificationBadge } from './line-verification-badge';
 import { useWindowedList, WindowedListFooter } from './windowed-rows';
 import type { LineVerificationStatus } from '../domain';
+import {
+  normalizeContractKey,
+  periodLabel as productionsPeriodLabel,
+  useSonarwaProductionsApi,
+  type SonarwaProductionsLookupHit,
+} from '@/features/sonarwa-productions';
 
 type Props = {
   batch: ExternalVetCommissionBatch | null;
@@ -145,6 +151,10 @@ export function BatchDetailPanel({
 }: Props) {
   const { showToast, ToastContainer } = useToast();
   const { apiFetch } = useApiClient();
+  const productionsApi = useSonarwaProductionsApi();
+  const [productionHitByKey, setProductionHitByKey] = useState<
+    Map<string, SonarwaProductionsLookupHit>
+  >(() => new Map());
   const [exportOpen, setExportOpen] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [detailLine, setDetailLine] =
@@ -183,6 +193,30 @@ export function BatchDetailPanel({
     setSelectedLineIds(new Set());
     setBulkDecision(null);
   }, [batch?.id]);
+
+  useEffect(() => {
+    if (!batch?.lines?.length) {
+      setProductionHitByKey(new Map());
+      return;
+    }
+    let cancelled = false;
+    void productionsApi
+      .lookupContracts(batch.lines.map((line) => line.contract))
+      .then((hits) => {
+        if (cancelled) return;
+        const map = new Map<string, SonarwaProductionsLookupHit>();
+        for (const hit of hits) {
+          if (!map.has(hit.contractKey)) map.set(hit.contractKey, hit);
+        }
+        setProductionHitByKey(map);
+      })
+      .catch(() => {
+        if (!cancelled) setProductionHitByKey(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [batch?.id, batch?.lines, productionsApi]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -1229,7 +1263,14 @@ export function BatchDetailPanel({
                                     ) : null}
                                   </div>
                                 </td>
-                                {lineColumns.map((key) => (
+                                {lineColumns.map((key) => {
+                                  const productionHit =
+                                    key === 'contract'
+                                      ? productionHitByKey.get(
+                                          normalizeContractKey(line.contract),
+                                        )
+                                      : undefined;
+                                  return (
                                   <td
                                     key={key}
                                     className={`whitespace-nowrap px-3 py-2.5 ${
@@ -1247,9 +1288,30 @@ export function BatchDetailPanel({
                                         : ''
                                     }`}
                                   >
-                                    {formatCommissionLineCell(line, key)}
+                                    <div className="flex flex-col gap-0.5">
+                                      <span>
+                                        {formatCommissionLineCell(line, key)}
+                                      </span>
+                                      {key === 'contract' ? (
+                                        productionHit ? (
+                                          <span className="font-sans text-[10px] font-medium normal-case tracking-normal text-sky-700">
+                                            Found in SONARWA productions (
+                                            {productionsPeriodLabel(
+                                              productionHit.periodYear,
+                                              productionHit.periodMonth,
+                                            )}
+                                            )
+                                          </span>
+                                        ) : (
+                                          <span className="font-sans text-[10px] font-medium normal-case tracking-normal text-slate-400">
+                                            Not in imported productions yet
+                                          </span>
+                                        )
+                                      ) : null}
+                                    </div>
                                   </td>
-                                ))}
+                                  );
+                                })}
                               </tr>
                             );
                           })}
