@@ -43,6 +43,13 @@ import {
 } from '../chip-history-conflicts';
 import { normalizeMicrochip } from '../normalize-microchip';
 import {
+  normalizeContractKey,
+  periodLabel as productionsPeriodLabel,
+  useSonarwaProductionsApi,
+  type SonarwaProductionsLookupHit,
+} from '@/features/sonarwa-productions';
+// Hint-only: never auto-approves claims from productions match.
+import {
   emptyPayeeSnapshot,
   payeeFormComplete,
   VetPayeeFields,
@@ -139,6 +146,7 @@ export function UploadCommissionWizard({
   editBatch = null,
 }: Props) {
   const api = useExternalVetCommissionsApi();
+  const productionsApi = useSonarwaProductionsApi();
   const defaultsApi = useCompanyCommissionDefaultsApi();
   const { showToast, ToastContainer } = useToast();
   const isSelfService = Boolean(selfServiceProfile);
@@ -177,6 +185,10 @@ export function UploadCommissionWizard({
   >([]);
   const [historyCheckBusy, setHistoryCheckBusy] = useState(false);
   const [historyCheckError, setHistoryCheckError] = useState<string>();
+  const [productionHits, setProductionHits] = useState<
+    SonarwaProductionsLookupHit[]
+  >([]);
+  const [productionLookupBusy, setProductionLookupBusy] = useState(false);
   const [isParsing, setIsParsing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [templateBusy, setTemplateBusy] = useState<ClaimFormLanguage | null>(
@@ -236,6 +248,8 @@ export function UploadCommissionWizard({
     setHistoryConflicts([]);
     setHistoryCheckBusy(false);
     setHistoryCheckError(undefined);
+    setProductionHits([]);
+    setProductionLookupBusy(false);
     setSelectedExternalVetId(null);
     setLinkedUserId(undefined);
     setPayee(emptyPayeeSnapshot());
@@ -426,12 +440,15 @@ export function UploadCommissionWizard({
       setHistoryConflicts([]);
       setHistoryCheckError(undefined);
       setHistoryCheckBusy(false);
+      setProductionHits([]);
+      setProductionLookupBusy(false);
       return;
     }
 
     let cancelled = false;
     setHistoryCheckBusy(true);
     setHistoryCheckError(undefined);
+    setProductionLookupBusy(true);
 
     void api
       .checkMicrochipConflicts({
@@ -455,17 +472,51 @@ export function UploadCommissionWizard({
         if (!cancelled) setHistoryCheckBusy(false);
       });
 
+    void productionsApi
+      .lookupContracts(lines.map((line) => line.contract))
+      .then((hits) => {
+        if (!cancelled) setProductionHits(hits);
+      })
+      .catch(() => {
+        if (!cancelled) setProductionHits([]);
+      })
+      .finally(() => {
+        if (!cancelled) setProductionLookupBusy(false);
+      });
+
     return () => {
       cancelled = true;
     };
   }, [
     api,
+    productionsApi,
     chipIssueReport.hasBlockingIssues,
     editBatch?.id,
     lines,
     open,
     step,
   ]);
+
+  const productionHitByKey = useMemo(() => {
+    const map = new Map<string, SonarwaProductionsLookupHit>();
+    for (const hit of productionHits) {
+      if (!map.has(hit.contractKey)) map.set(hit.contractKey, hit);
+    }
+    return map;
+  }, [productionHits]);
+
+  const productionMatchCount = useMemo(() => {
+    const keys = new Set(
+      lines
+        .map((line) => normalizeContractKey(line.contract))
+        .filter(Boolean),
+    );
+    let matched = 0;
+    for (const key of keys) {
+      if (productionHitByKey.has(key)) matched += 1;
+    }
+    return { matched, total: keys.size };
+  }, [lines, productionHitByKey]);
 
   const totalCompanyCommission = useMemo(
     () => lines.reduce((sum, l) => sum + l.companyCommission, 0),
@@ -1260,11 +1311,25 @@ export function UploadCommissionWizard({
                 </div>
               ) : null}
 
-              {historyCheckBusy ? (
+              {historyCheckBusy || productionLookupBusy ? (
                 <p className="flex items-center gap-2 text-sm text-slate-600">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Checking microchips against prior claims…
+                  {historyCheckBusy
+                    ? 'Checking microchips against prior claims…'
+                    : 'Looking up contracts in SONARWA productions…'}
                 </p>
+              ) : null}
+              {!productionLookupBusy && lines.length > 0 ? (
+                <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-3 text-sm text-sky-950">
+                  <p className="font-semibold">
+                    SONARWA productions match · {productionMatchCount.matched} /{' '}
+                    {productionMatchCount.total} unique contracts
+                  </p>
+                  <p className="mt-0.5 text-xs text-sky-900/80">
+                    Hint only — a match never auto-approves a line. Current-month
+                    claims often appear before the SONARWA file is imported.
+                  </p>
+                </div>
               ) : null}
               {historyCheckError ? (
                 <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -1354,7 +1419,14 @@ export function UploadCommissionWizard({
                                   : 'bg-slate-50/70'
                             }
                           >
-                            {previewColumns.map((key) => (
+                            {previewColumns.map((key) => {
+                              const productionHit =
+                                key === 'contract'
+                                  ? productionHitByKey.get(
+                                      normalizeContractKey(line.contract),
+                                    )
+                                  : undefined;
+                              return (
                               <td
                                 key={key}
                                 className={`whitespace-nowrap border-b border-slate-100 px-3 py-2 text-slate-800 ${
@@ -1371,9 +1443,30 @@ export function UploadCommissionWizard({
                                     : ''
                                 }`}
                               >
-                                {formatCommissionLineCell(line, key) || '—'}
+                                <div className="flex flex-col gap-0.5">
+                                  <span>
+                                    {formatCommissionLineCell(line, key) || '—'}
+                                  </span>
+                                  {key === 'contract' ? (
+                                    productionHit ? (
+                                      <span className="text-[10px] font-medium text-sky-700">
+                                        Found in SONARWA productions (
+                                        {productionsPeriodLabel(
+                                          productionHit.periodYear,
+                                          productionHit.periodMonth,
+                                        )}
+                                        )
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-medium text-slate-400">
+                                        Not in imported productions yet
+                                      </span>
+                                    )
+                                  ) : null}
+                                </div>
                               </td>
-                            ))}
+                              );
+                            })}
                             {chipIssueReport.hasBlockingIssues ||
                             hasHistoryConflicts ? (
                               <td className="whitespace-nowrap border-b border-slate-100 px-3 py-2">
