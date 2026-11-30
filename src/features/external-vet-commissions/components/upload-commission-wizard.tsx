@@ -38,6 +38,11 @@ import {
 } from '../parse-commission-sheet';
 import { analyzeBatchChipIssues } from '../batch-chip-validation';
 import {
+  historyConflictsSummaryMessage,
+  type MicrochipHistoryConflict,
+} from '../chip-history-conflicts';
+import { normalizeMicrochip } from '../normalize-microchip';
+import {
   emptyPayeeSnapshot,
   payeeFormComplete,
   VetPayeeFields,
@@ -158,6 +163,11 @@ export function UploadCommissionWizard({
   const [detectedLanguage, setDetectedLanguage] = useState<
     ClaimFormLanguage | undefined
   >();
+  const [historyConflicts, setHistoryConflicts] = useState<
+    MicrochipHistoryConflict[]
+  >([]);
+  const [historyCheckBusy, setHistoryCheckBusy] = useState(false);
+  const [historyCheckError, setHistoryCheckError] = useState<string>();
   const [isParsing, setIsParsing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [templateBusy, setTemplateBusy] = useState<ClaimFormLanguage | null>(
@@ -214,6 +224,9 @@ export function UploadCommissionWizard({
     setParseWarnings([]);
     setColumnMatches([]);
     setDetectedLanguage(undefined);
+    setHistoryConflicts([]);
+    setHistoryCheckBusy(false);
+    setHistoryCheckError(undefined);
     setSelectedExternalVetId(null);
     setLinkedUserId(undefined);
     setPayee(emptyPayeeSnapshot());
@@ -373,6 +386,67 @@ export function UploadCommissionWizard({
 
   const chipIssueReport = useMemo(() => analyzeBatchChipIssues(lines), [lines]);
 
+  const historyConflictByChip = useMemo(() => {
+    const map = new Map<string, MicrochipHistoryConflict>();
+    for (const conflict of historyConflicts) {
+      map.set(conflict.microchipNormalized, conflict);
+    }
+    return map;
+  }, [historyConflicts]);
+
+  const hasHistoryConflicts = historyConflicts.length > 0;
+  const chipGateBlocked =
+    chipIssueReport.hasBlockingIssues ||
+    hasHistoryConflicts ||
+    historyCheckBusy ||
+    Boolean(historyCheckError);
+
+  useEffect(() => {
+    if (!open || step !== 3 || !lines.length || chipIssueReport.hasBlockingIssues) {
+      setHistoryConflicts([]);
+      setHistoryCheckError(undefined);
+      setHistoryCheckBusy(false);
+      return;
+    }
+
+    let cancelled = false;
+    setHistoryCheckBusy(true);
+    setHistoryCheckError(undefined);
+
+    void api
+      .checkMicrochipConflicts({
+        microchips: lines.map((line) => line.microchipNumber),
+        excludeBatchId: editBatch?.id,
+      })
+      .then((result) => {
+        if (cancelled) return;
+        setHistoryConflicts(result.conflicts);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setHistoryConflicts([]);
+        setHistoryCheckError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to check microchip history',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryCheckBusy(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    api,
+    chipIssueReport.hasBlockingIssues,
+    editBatch?.id,
+    lines,
+    open,
+    step,
+  ]);
+
   const totalCompanyCommission = useMemo(
     () => lines.reduce((sum, l) => sum + l.companyCommission, 0),
     [lines],
@@ -475,6 +549,18 @@ export function UploadCommissionWizard({
     }
     if (chipIssueReport.hasBlockingIssues) {
       showToast(chipIssueReport.summaryMessage, 'error');
+      return;
+    }
+    if (historyCheckBusy) {
+      showToast('Still checking microchip history…', 'info');
+      return;
+    }
+    if (historyCheckError) {
+      showToast(historyCheckError, 'error');
+      return;
+    }
+    if (hasHistoryConflicts) {
+      showToast(historyConflictsSummaryMessage(historyConflicts), 'error');
       return;
     }
 
@@ -645,16 +731,26 @@ export function UploadCommissionWizard({
 
   const previewEntries = useMemo(() => {
     const entries = lines.map((line, rowIndex) => ({ line, rowIndex }));
-    if (!chipIssueReport.hasBlockingIssues) return entries.slice(0, 20);
+    const isProblem = (rowIndex: number) => {
+      if (chipIssueReport.issueRowIndexes.has(rowIndex)) return true;
+      const chip = normalizeMicrochip(lines[rowIndex]?.microchipNumber);
+      return Boolean(chip && historyConflictByChip.has(chip));
+    };
+    if (!chipIssueReport.hasBlockingIssues && !hasHistoryConflicts) {
+      return entries.slice(0, 20);
+    }
     // Prefer showing every problem row when chips block submit.
-    const issueRows = entries.filter((entry) =>
-      chipIssueReport.issueRowIndexes.has(entry.rowIndex),
-    );
+    const issueRows = entries.filter((entry) => isProblem(entry.rowIndex));
     const extras = entries
-      .filter((entry) => !chipIssueReport.issueRowIndexes.has(entry.rowIndex))
+      .filter((entry) => !isProblem(entry.rowIndex))
       .slice(0, Math.max(0, 20 - issueRows.length));
     return [...issueRows, ...extras];
-  }, [lines, chipIssueReport]);
+  }, [
+    lines,
+    chipIssueReport,
+    hasHistoryConflicts,
+    historyConflictByChip,
+  ]);
   const canKeepExistingSheet = isEdit && lines.length > 0 && !file;
   const previewColumns = commissionLineColumnsForAudience(
     isSelfService ? 'self_service' : 'admin',
@@ -1144,6 +1240,41 @@ export function UploadCommissionWizard({
                 </div>
               ) : null}
 
+              {historyCheckBusy ? (
+                <p className="flex items-center gap-2 text-sm text-slate-600">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Checking microchips against prior claims…
+                </p>
+              ) : null}
+              {historyCheckError ? (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  {historyCheckError}
+                </p>
+              ) : null}
+              {hasHistoryConflicts ? (
+                <div className="space-y-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-900">
+                  <p className="font-semibold">
+                    {historyConflictsSummaryMessage(historyConflicts)}
+                  </p>
+                  <p className="text-xs text-rose-800">
+                    A second claim on the same chip is blocked while prior cover
+                    is still inside the 1-year term (or not yet expired). After
+                    expiry / ≥ 1 year, renewal is allowed.
+                  </p>
+                  <ul className="max-h-40 space-y-1 overflow-auto text-xs">
+                    {historyConflicts.map((conflict) => (
+                      <li key={`${conflict.microchipNormalized}-${conflict.conflictingLineId}`}>
+                        <span className="font-medium uppercase tracking-wide">
+                          Active policy
+                        </span>
+                        {' · '}
+                        {conflict.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
               <div className="overflow-hidden rounded-xl border border-slate-200 shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
                   <div>
@@ -1168,7 +1299,8 @@ export function UploadCommissionWizard({
                             {COMMISSION_LINE_COLUMN_LABELS[key]}
                           </th>
                         ))}
-                        {chipIssueReport.hasBlockingIssues ? (
+                        {chipIssueReport.hasBlockingIssues ||
+                        hasHistoryConflicts ? (
                           <th className="whitespace-nowrap border-b border-slate-200 bg-white px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-rose-700">
                             Chip check
                           </th>
@@ -1178,7 +1310,19 @@ export function UploadCommissionWizard({
                     <tbody>
                       {previewEntries.map(({ line, rowIndex }, idx) => {
                         const rowIssues = chipIssueByRow.get(rowIndex) ?? [];
-                        const hasIssue = rowIssues.length > 0;
+                        const historyHit = historyConflictByChip.get(
+                          normalizeMicrochip(line.microchipNumber),
+                        );
+                        const hasIssue = rowIssues.length > 0 || Boolean(historyHit);
+                        const chipLabel = rowIssues.some(
+                          (i) => i.code === 'DUPLICATE_IN_BATCH',
+                        )
+                          ? 'Duplicate in batch'
+                          : rowIssues.some((i) => i.code === 'MISSING_MICROCHIP')
+                            ? 'Missing chip'
+                            : historyHit
+                              ? 'Active policy conflict'
+                              : null;
                         return (
                           <tr
                             key={`${line.contract}-${line.clientId}-${rowIndex}`}
@@ -1210,15 +1354,12 @@ export function UploadCommissionWizard({
                                 {formatCommissionLineCell(line, key) || '—'}
                               </td>
                             ))}
-                            {chipIssueReport.hasBlockingIssues ? (
+                            {chipIssueReport.hasBlockingIssues ||
+                            hasHistoryConflicts ? (
                               <td className="whitespace-nowrap border-b border-slate-100 px-3 py-2">
-                                {rowIssues.length ? (
+                                {chipLabel ? (
                                   <span className="inline-flex rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-800">
-                                    {rowIssues.some(
-                                      (i) => i.code === 'DUPLICATE_IN_BATCH',
-                                    )
-                                      ? 'Duplicate in batch'
-                                      : 'Missing chip'}
+                                    {chipLabel}
                                   </span>
                                 ) : (
                                   <span className="text-[10px] uppercase tracking-wide text-emerald-700">
@@ -1236,7 +1377,7 @@ export function UploadCommissionWizard({
                 {lines.length > previewEntries.length ? (
                   <p className="border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-500">
                     Showing {previewEntries.length} of {lines.length} rows
-                    {chipIssueReport.hasBlockingIssues
+                    {chipIssueReport.hasBlockingIssues || hasHistoryConflicts
                       ? ' (problem rows listed first)'
                       : ' — all rows are included when you save'}
                     .
@@ -1291,11 +1432,13 @@ export function UploadCommissionWizard({
           {step === 3 ? (
             <Button
               onClick={() => void handleSubmit()}
-              disabled={isSubmitting || chipIssueReport.hasBlockingIssues}
+              disabled={isSubmitting || chipGateBlocked}
               title={
                 chipIssueReport.hasBlockingIssues
                   ? chipIssueReport.summaryMessage
-                  : undefined
+                  : hasHistoryConflicts
+                    ? historyConflictsSummaryMessage(historyConflicts)
+                    : historyCheckError || undefined
               }
             >
               {isSubmitting ? (
