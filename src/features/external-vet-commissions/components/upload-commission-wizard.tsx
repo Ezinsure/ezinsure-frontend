@@ -36,6 +36,7 @@ import {
   parseCommissionSheet,
   type ColumnMatch,
 } from '../parse-commission-sheet';
+import { analyzeBatchChipIssues } from '../batch-chip-validation';
 import {
   emptyPayeeSnapshot,
   payeeFormComplete,
@@ -370,6 +371,8 @@ export function UploadCommissionWizard({
     [sheetLines, effectiveCompanyCommissionPercent],
   );
 
+  const chipIssueReport = useMemo(() => analyzeBatchChipIssues(lines), [lines]);
+
   const totalCompanyCommission = useMemo(
     () => lines.reduce((sum, l) => sum + l.companyCommission, 0),
     [lines],
@@ -468,6 +471,10 @@ export function UploadCommissionWizard({
     }
     if (isEdit && !lines.length) {
       showToast('This request has no lines to keep or replace', 'error');
+      return;
+    }
+    if (chipIssueReport.hasBlockingIssues) {
+      showToast(chipIssueReport.summaryMessage, 'error');
       return;
     }
 
@@ -636,11 +643,31 @@ export function UploadCommissionWizard({
           ? 'Confirm & save'
           : 'Confirm & submit';
 
-  const previewRows = lines.slice(0, 20);
+  const previewEntries = useMemo(() => {
+    const entries = lines.map((line, rowIndex) => ({ line, rowIndex }));
+    if (!chipIssueReport.hasBlockingIssues) return entries.slice(0, 20);
+    // Prefer showing every problem row when chips block submit.
+    const issueRows = entries.filter((entry) =>
+      chipIssueReport.issueRowIndexes.has(entry.rowIndex),
+    );
+    const extras = entries
+      .filter((entry) => !chipIssueReport.issueRowIndexes.has(entry.rowIndex))
+      .slice(0, Math.max(0, 20 - issueRows.length));
+    return [...issueRows, ...extras];
+  }, [lines, chipIssueReport]);
   const canKeepExistingSheet = isEdit && lines.length > 0 && !file;
   const previewColumns = commissionLineColumnsForAudience(
     isSelfService ? 'self_service' : 'admin',
   );
+  const chipIssueByRow = useMemo(() => {
+    const map = new Map<number, typeof chipIssueReport.issues>();
+    for (const issue of chipIssueReport.issues) {
+      const list = map.get(issue.rowIndex) ?? [];
+      list.push(issue);
+      map.set(issue.rowIndex, list);
+    }
+    return map;
+  }, [chipIssueReport.issues]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -1092,6 +1119,31 @@ export function UploadCommissionWizard({
                 </ul>
               ) : null}
 
+              {chipIssueReport.hasBlockingIssues ? (
+                <div className="space-y-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-900">
+                  <p className="font-semibold">{chipIssueReport.summaryMessage}</p>
+                  <p className="text-xs text-rose-800">
+                    Remove duplicate tags from the spreadsheet (or fill missing
+                    chips), then re-upload. Submit stays blocked until every row
+                    has a unique microchip / tag.
+                  </p>
+                  <ul className="max-h-40 space-y-1 overflow-auto text-xs">
+                    {chipIssueReport.issues.map((issue) => (
+                      <li key={`${issue.code}-${issue.rowIndex}`}>
+                        <span className="font-medium uppercase tracking-wide">
+                          {issue.code === 'DUPLICATE_IN_BATCH'
+                            ? 'Duplicate'
+                            : 'Missing'}
+                        </span>
+                        {' · '}
+                        {issue.message}
+                        {issue.contract ? ` · contract ${issue.contract}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
               <div className="overflow-hidden rounded-xl border border-slate-200 shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
                   <div>
@@ -1099,7 +1151,7 @@ export function UploadCommissionWizard({
                       Commission lines preview
                     </p>
                     <p className="text-xs text-slate-500">
-                      Showing {previewRows.length} of {lines.length} row
+                      Showing {previewEntries.length} of {lines.length} row
                       {lines.length === 1 ? '' : 's'}
                     </p>
                   </div>
@@ -1116,40 +1168,78 @@ export function UploadCommissionWizard({
                             {COMMISSION_LINE_COLUMN_LABELS[key]}
                           </th>
                         ))}
+                        {chipIssueReport.hasBlockingIssues ? (
+                          <th className="whitespace-nowrap border-b border-slate-200 bg-white px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-rose-700">
+                            Chip check
+                          </th>
+                        ) : null}
                       </tr>
                     </thead>
                     <tbody>
-                      {previewRows.map((line, idx) => (
-                        <tr
-                          key={`${line.contract}-${line.clientId}-${idx}`}
-                          className={
-                            idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
-                          }
-                        >
-                          {previewColumns.map((key) => (
-                            <td
-                              key={key}
-                              className={`whitespace-nowrap border-b border-slate-100 px-3 py-2 text-slate-800 ${
-                                PREVIEW_MONO_KEYS.has(key)
-                                  ? 'font-mono text-[11px] tracking-tight'
-                                  : ''
-                              } ${
-                                PREVIEW_MONEY_KEYS.has(key)
-                                  ? 'text-right font-medium tabular-nums'
-                                  : ''
-                              }`}
-                            >
-                              {formatCommissionLineCell(line, key) || '—'}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
+                      {previewEntries.map(({ line, rowIndex }, idx) => {
+                        const rowIssues = chipIssueByRow.get(rowIndex) ?? [];
+                        const hasIssue = rowIssues.length > 0;
+                        return (
+                          <tr
+                            key={`${line.contract}-${line.clientId}-${rowIndex}`}
+                            className={
+                              hasIssue
+                                ? 'bg-rose-50/90'
+                                : idx % 2 === 0
+                                  ? 'bg-white'
+                                  : 'bg-slate-50/70'
+                            }
+                          >
+                            {previewColumns.map((key) => (
+                              <td
+                                key={key}
+                                className={`whitespace-nowrap border-b border-slate-100 px-3 py-2 text-slate-800 ${
+                                  PREVIEW_MONO_KEYS.has(key)
+                                    ? 'font-mono text-[11px] tracking-tight'
+                                    : ''
+                                } ${
+                                  PREVIEW_MONEY_KEYS.has(key)
+                                    ? 'text-right font-medium tabular-nums'
+                                    : ''
+                                } ${
+                                  key === 'microchipNumber' && hasIssue
+                                    ? 'font-semibold text-rose-800'
+                                    : ''
+                                }`}
+                              >
+                                {formatCommissionLineCell(line, key) || '—'}
+                              </td>
+                            ))}
+                            {chipIssueReport.hasBlockingIssues ? (
+                              <td className="whitespace-nowrap border-b border-slate-100 px-3 py-2">
+                                {rowIssues.length ? (
+                                  <span className="inline-flex rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-800">
+                                    {rowIssues.some(
+                                      (i) => i.code === 'DUPLICATE_IN_BATCH',
+                                    )
+                                      ? 'Duplicate in batch'
+                                      : 'Missing chip'}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] uppercase tracking-wide text-emerald-700">
+                                    OK
+                                  </span>
+                                )}
+                              </td>
+                            ) : null}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
-                {lines.length > 20 ? (
+                {lines.length > previewEntries.length ? (
                   <p className="border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-                    First 20 rows shown — all {lines.length} will be submitted.
+                    Showing {previewEntries.length} of {lines.length} rows
+                    {chipIssueReport.hasBlockingIssues
+                      ? ' (problem rows listed first)'
+                      : ' — all rows are included when you save'}
+                    .
                   </p>
                 ) : null}
               </div>
@@ -1199,7 +1289,15 @@ export function UploadCommissionWizard({
             </div>
           ) : null}
           {step === 3 ? (
-            <Button onClick={() => void handleSubmit()} disabled={isSubmitting}>
+            <Button
+              onClick={() => void handleSubmit()}
+              disabled={isSubmitting || chipIssueReport.hasBlockingIssues}
+              title={
+                chipIssueReport.hasBlockingIssues
+                  ? chipIssueReport.summaryMessage
+                  : undefined
+              }
+            >
               {isSubmitting ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : null}

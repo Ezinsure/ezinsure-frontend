@@ -47,6 +47,7 @@ import {
   summarizeStageReview,
 } from './line-review';
 import { linesFromBatch } from './mappers';
+import { assertNoBlockingChipIssues } from './batch-chip-validation';
 import { useAuth } from '@/context/AuthContext';
 import { BatchDetailPanel } from './components/batch-detail-panel';
 import { BatchListTable } from './components/batch-list-table';
@@ -471,6 +472,17 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
     if (!detail || !canSubmitDraftBatch(detail)) {
       showToast(
         'Only draft or rejected requests with lines can be submitted',
+        'error',
+      );
+      return;
+    }
+    try {
+      assertNoBlockingChipIssues(detail.lines);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Fix duplicate or missing microchips before submit',
         'error',
       );
       return;

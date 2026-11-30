@@ -40,6 +40,7 @@ import {
   normalizeList,
 } from './mappers';
 import { batchCreatedInDateRange } from './export/batch-list-export';
+import { assertNoBlockingChipIssues } from './batch-chip-validation';
 
 /**
  * Wire format for line-review PUT bodies.
@@ -463,6 +464,7 @@ export function useExternalVetCommissionsApi() {
       if (!input.sourceFile) {
         throw new Error('The original request form file is required');
       }
+      assertNoBlockingChipIssues(input.lines);
 
       // Do not set Content-Type — the browser sets multipart boundary.
       const response = await apiFetch(
@@ -487,6 +489,9 @@ export function useExternalVetCommissionsApi() {
     ): Promise<ExternalVetCommissionBatch> => {
       if (!String(input.batchId).trim()) {
         throw new Error('batchId is required');
+      }
+      if (input.lines?.length) {
+        assertNoBlockingChipIssues(input.lines);
       }
       const formData = buildUpdateBatchFormData(input);
       const response = await apiFetch(
@@ -657,6 +662,9 @@ export function useExternalVetCommissionsApi() {
       id: string,
       currentBatch?: ExternalVetCommissionBatch | null,
     ): Promise<ExternalVetCommissionBatch> => {
+      if (currentBatch?.id === id && currentBatch.lines?.length) {
+        assertNoBlockingChipIssues(currentBatch.lines);
+      }
       const response = await apiFetch(
         EXTERNAL_VET_COMMISSION_ENDPOINTS.submitBatch(id),
         { method: 'PUT' },
@@ -673,6 +681,7 @@ export function useExternalVetCommissionsApi() {
       if (batch.status !== 'DRAFT' && batch.status !== 'REJECTED') {
         throw new Error('Only draft or rejected requests can be submitted');
       }
+      assertNoBlockingChipIssues(batch.lines);
       const reset =
         batch.status === 'REJECTED' ? resetLinesForResubmit(batch) : batch;
       return { ...reset, status: 'PENDING_SONARWA_REVIEW' };
