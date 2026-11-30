@@ -13,6 +13,7 @@ import {
   ScrollText,
   Receipt,
   Scale,
+  Factory,
 } from 'lucide-react';
 import type { NavGroup } from '@/shared/navigation/types';
 
@@ -47,6 +48,11 @@ export const livestockFinanceNavigation: NavGroup[] = [
         href: `${base}/external-vets`,
         label: 'Commission Requests',
         icon: UserRoundSearch,
+      },
+      {
+        href: `${base}/sonarwa-productions`,
+        label: 'SONARWA productions',
+        icon: Factory,
       },
       { href: `${base}/payment-cycles`, label: 'Payment Cycles', icon: CalendarRange },
     ],
