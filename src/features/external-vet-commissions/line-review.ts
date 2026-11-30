@@ -14,6 +14,7 @@ import {
   type ExternalVetsViewRole,
   type ReclaimMoneyBreakdown,
 } from './domain';
+// verificationStatus is required on lines; gate helpers live here to avoid cycles.
 
 export type LineStatusCounts = {
   total: number;
@@ -339,6 +340,9 @@ export function canApproveBatchForPayment(
 ): boolean {
   if (batch.status !== 'PENDING_ADMIN_REVIEW') return false;
   if (!isBatchFullyReviewed(batch.lines)) return false;
+  if (!batch.lines.every((line) => lineClearsVerificationGate(line))) {
+    return false;
+  }
   const hasAuditTrail = batch.lines.some(
     (l) => (l.reviewEvents?.length ?? 0) > 0,
   );
@@ -357,6 +361,9 @@ export function canSendBatchToAdminReview(
 ): boolean {
   if (batch.status !== 'PENDING_SONARWA_REVIEW') return false;
   if (!isBatchFullyReviewed(batch.lines)) return false;
+  if (!batch.lines.every((line) => lineClearsVerificationGate(line))) {
+    return false;
+  }
   const hasAuditTrail = batch.lines.some(
     (l) => (l.reviewEvents?.length ?? 0) > 0,
   );
@@ -364,6 +371,13 @@ export function canSendBatchToAdminReview(
     return false;
   }
   return hasPayableApprovedLines(batch.lines);
+}
+
+function lineClearsVerificationGate(
+  line: Pick<ExternalVetCommissionLine, 'lineStatus' | 'verificationStatus'>,
+): boolean {
+  if (line.lineStatus === 'REJECTED') return true;
+  return line.verificationStatus === 'VERIFIED_IN_SONARWA';
 }
 
 export function buildReviewEvent(input: {

@@ -30,6 +30,8 @@ import {
   type BulkReviewLinesInput,
   type ReviewLineInput,
 } from './line-review';
+import type { SetLineVerificationInput } from './line-verification';
+import type { LineVerificationStatus } from './domain';
 import {
   linesFromBatch,
   mapBatch,
@@ -300,6 +302,10 @@ function resetLinesForResubmit(
       ...line,
       lineStatus: 'PENDING_REVIEW' as const,
       reviewEvents: [],
+      verificationStatus: 'UNVERIFIED' as const,
+      verifiedAt: undefined,
+      verifiedByName: undefined,
+      verificationNote: undefined,
     })),
   };
 }
@@ -685,6 +691,7 @@ export function useExternalVetCommissionsApi() {
             id: `local-line-${index + 1}`,
             lineStatus: 'PENDING_REVIEW' as const,
             reviewEvents: [],
+            verificationStatus: 'UNVERIFIED' as const,
           })),
         };
       }
@@ -929,6 +936,69 @@ export function useExternalVetCommissionsApi() {
         actorRole: input.actorRole,
       });
       return applyReviewToBatchLines(batch, [input.lineId], event);
+    },
+    [apiFetch, getBatch],
+  );
+
+  const setLineVerification = useCallback(
+    async (
+      input: SetLineVerificationInput & {
+        actorName?: string;
+        currentBatch?: ExternalVetCommissionBatch | null;
+      },
+    ): Promise<ExternalVetCommissionBatch> => {
+      const status = input.status as LineVerificationStatus;
+      const response = await apiFetch(
+        EXTERNAL_VET_COMMISSION_ENDPOINTS.setLineVerification(
+          input.batchId,
+          input.lineId,
+        ),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status,
+            note: input.note?.trim() || undefined,
+          }),
+        },
+      );
+
+      if (response.ok) {
+        return mapBatch(unwrapData<unknown>(await readJson(response)));
+      }
+      if (response.status !== 404) {
+        throw new Error(
+          await errorMessage(response, 'Failed to update line verification'),
+        );
+      }
+
+      let batch = input.currentBatch ?? null;
+      if (!batch || batch.id !== input.batchId) {
+        batch = await getBatch(input.batchId);
+      }
+      if (!batch) throw new Error('Batch not found');
+
+      const now = new Date().toISOString();
+      return {
+        ...batch,
+        lines: batch.lines.map((line) =>
+          line.id !== input.lineId
+            ? line
+            : {
+                ...line,
+                verificationStatus: status,
+                verifiedAt: status === 'UNVERIFIED' ? undefined : now,
+                verifiedByName:
+                  status === 'UNVERIFIED'
+                    ? undefined
+                    : input.actorName?.trim() || line.verifiedByName,
+                verificationNote:
+                  status === 'UNVERIFIED'
+                    ? undefined
+                    : input.note?.trim() || undefined,
+              },
+        ),
+      };
     },
     [apiFetch, getBatch],
   );
@@ -1259,6 +1329,7 @@ export function useExternalVetCommissionsApi() {
       submitBatch,
       sendToAdminReview,
       reviewLine,
+      setLineVerification,
       bulkReviewLines,
       initiatePayment,
       markPaid,
@@ -1286,6 +1357,7 @@ export function useExternalVetCommissionsApi() {
       submitBatch,
       sendToAdminReview,
       reviewLine,
+      setLineVerification,
       bulkReviewLines,
       initiatePayment,
       markPaid,

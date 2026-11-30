@@ -36,7 +36,13 @@ export type ParseCommissionSheetResult = {
   /** Parsed table rows; companyCommission is 0 until the upload form applies %. */
   lines: Omit<
     ExternalVetCommissionLine,
-    'id' | 'lineStatus' | 'reviewEvents'
+    | 'id'
+    | 'lineStatus'
+    | 'reviewEvents'
+    | 'verificationStatus'
+    | 'verifiedAt'
+    | 'verifiedByName'
+    | 'verificationNote'
   >[];
   totalNetPremium: number;
   totalSumInsured: number;
@@ -426,7 +432,13 @@ export async function parseCommissionSheet(
 
   const lines: Omit<
     ExternalVetCommissionLine,
-    'id' | 'lineStatus' | 'reviewEvents'
+    | 'id'
+    | 'lineStatus'
+    | 'reviewEvents'
+    | 'verificationStatus'
+    | 'verifiedAt'
+    | 'verifiedByName'
+    | 'verificationNote'
   >[] = [];
 
   for (let r = headerIndex + 1; r < matrix.length; r += 1) {

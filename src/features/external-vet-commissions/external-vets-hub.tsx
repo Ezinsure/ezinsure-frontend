@@ -48,6 +48,11 @@ import {
 } from './line-review';
 import { linesFromBatch } from './mappers';
 import { assertNoBlockingChipIssues } from './batch-chip-validation';
+import {
+  isBatchVerificationComplete,
+  summarizeLineVerification,
+  verificationGateMessage,
+} from './line-verification';
 import { useAuth } from '@/context/AuthContext';
 import { BatchDetailPanel } from './components/batch-detail-panel';
 import { BatchListTable } from './components/batch-list-table';
@@ -579,6 +584,13 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
       );
       return;
     }
+    if (!isBatchVerificationComplete(detail.lines)) {
+      showToast(
+        verificationGateMessage(summarizeLineVerification(detail.lines)),
+        'error',
+      );
+      return;
+    }
     if (!canSendBatchToAdminReview(detail)) {
       showToast('This request cannot be sent to admin yet', 'error');
       return;
@@ -630,6 +642,13 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
       );
       return;
     }
+    if (!isBatchVerificationComplete(detail.lines)) {
+      showToast(
+        verificationGateMessage(summarizeLineVerification(detail.lines)),
+        'error',
+      );
+      return;
+    }
     if (!canApproveBatchForPayment(detail)) {
       showToast('This request cannot be marked ready to pay yet', 'error');
       return;
@@ -662,6 +681,34 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
       showToast(err instanceof Error ? err.message : 'Reject failed', 'error');
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  async function handleSetLineVerification(input: {
+    lineId: string;
+    status:
+      | 'UNVERIFIED'
+      | 'VERIFIED_IN_SONARWA'
+      | 'NOT_FOUND'
+      | 'FRAUD_SUSPECT';
+    note?: string;
+  }) {
+    if (!detail) return;
+    const updated = await api.setLineVerification({
+      batchId: detail.id,
+      lineId: input.lineId,
+      status: input.status,
+      note: input.note,
+      actorName: user?.fullName || 'Reviewer',
+      currentBatch: detail,
+    });
+    setDetail(updated);
+    const listLine = linesFromBatch(updated).find((l) => l.id === input.lineId);
+    if (listLine) {
+      setLinesWorkspaceSync({
+        tick: Date.now(),
+        patches: new Map([[listLine.id, listLine]]),
+      });
     }
   }
 
@@ -1372,6 +1419,11 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
           onBulkReviewLines={
             canLineReview
               ? (input) => handleBulkReviewLines(input)
+              : undefined
+          }
+          onSetLineVerification={
+            canLineReview
+              ? (input) => handleSetLineVerification(input)
               : undefined
           }
         />

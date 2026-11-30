@@ -155,7 +155,16 @@ export function UploadCommissionWizard({
     FALLBACK_LIVESTOCK_COMPANY_COMMISSION_PERCENT,
   );
   const [sheetLines, setSheetLines] = useState<
-    Omit<ExternalVetCommissionLine, 'id' | 'lineStatus' | 'reviewEvents'>[]
+    Omit<
+      ExternalVetCommissionLine,
+      | 'id'
+      | 'lineStatus'
+      | 'reviewEvents'
+      | 'verificationStatus'
+      | 'verifiedAt'
+      | 'verifiedByName'
+      | 'verificationNote'
+    >[]
   >([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
@@ -257,7 +266,18 @@ export function UploadCommissionWizard({
       );
       setPayee({ ...editBatch.payee });
       setSheetLines(
-        editBatch.lines.map(({ id: _id, lineStatus: _s, reviewEvents: _e, ...rest }) => rest),
+        editBatch.lines.map(
+          ({
+            id: _id,
+            lineStatus: _s,
+            reviewEvents: _e,
+            verificationStatus: _v,
+            verifiedAt: _va,
+            verifiedByName: _vn,
+            verificationNote: _note,
+            ...rest
+          }) => rest,
+        ),
       );
       setFile(null);
       setParseErrors([]);
