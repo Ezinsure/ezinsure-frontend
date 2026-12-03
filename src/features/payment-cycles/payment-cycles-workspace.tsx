@@ -176,12 +176,41 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
     return generateBiWeeklyCyclesForYear(year).find((c) => c.id === selectedId) ?? null;
   }, [cycles, selectedId, year]);
 
+  // Primitive date deps — do not depend on `selectedCycle` / `range` object identity.
+  // loadCycleDetail patches `cycles`, which would otherwise recreate `range` and loop.
+  const rangeStartDate = selectedCycle?.startDate ?? null;
+  const rangeEndDate = selectedCycle?.endDate ?? null;
+
   const range = useMemo(
     () =>
-      selectedCycle
-        ? { startDate: selectedCycle.startDate, endDate: selectedCycle.endDate }
+      rangeStartDate && rangeEndDate
+        ? { startDate: rangeStartDate, endDate: rangeEndDate }
         : null,
-    [selectedCycle],
+    [rangeEndDate, rangeStartDate],
+  );
+
+  const patchSelectedCycleSummary = useCallback(
+    (patch: {
+      status: PaymentCycleStatus;
+      totalCommission: number;
+      totalApplications: number;
+      producerCount: number;
+    }) => {
+      setCycles((prev) => {
+        const existing = prev.find((c) => c.id === selectedId);
+        if (
+          existing &&
+          existing.status === patch.status &&
+          existing.totalCommission === patch.totalCommission &&
+          existing.totalApplications === patch.totalApplications &&
+          existing.producerCount === patch.producerCount
+        ) {
+          return prev;
+        }
+        return prev.map((c) => (c.id === selectedId ? { ...c, ...patch } : c));
+      });
+    },
+    [selectedId],
   );
 
   const loadCatalogue = useCallback(async () => {
@@ -204,15 +233,16 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
   }, [loadCatalogue]);
 
   const loadCycleDetail = useCallback(async () => {
-    if (!range || !selectedId) return;
+    if (!rangeStartDate || !rangeEndDate || !selectedId) return;
+    const detailRange = { startDate: rangeStartDate, endDate: rangeEndDate };
     setIsDetailLoading(true);
     try {
       if (isMotor) {
         const [readyStats, initiatedStats, paidStats, readyRows] = await Promise.all([
-          getFinanceAgentStats(range, 'READY_TO_BE_PAID'),
-          getFinanceAgentStats(range, 'PAYMENT_INITIATED'),
-          getFinanceAgentStats(range, 'PAID'),
-          getAgentsCommissionBreakdown(range, 'READY_TO_BE_PAID'),
+          getFinanceAgentStats(detailRange, 'READY_TO_BE_PAID'),
+          getFinanceAgentStats(detailRange, 'PAYMENT_INITIATED'),
+          getFinanceAgentStats(detailRange, 'PAID'),
+          getAgentsCommissionBreakdown(detailRange, 'READY_TO_BE_PAID'),
         ]);
         const readyCount = Number(readyStats.totalApplications ?? 0);
         const initiatedCount = Number(initiatedStats.totalApplications ?? 0);
@@ -237,19 +267,18 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
           paidCount,
         });
         setProducers(mapMotorRows(readyRows));
-        setCycles((prev) =>
-          prev.map((c) =>
-            c.id === selectedId
-              ? { ...c, status, totalCommission, totalApplications, producerCount }
-              : c,
-          ),
-        );
+        patchSelectedCycleSummary({
+          status,
+          totalCommission,
+          totalApplications,
+          producerCount,
+        });
       } else {
         const [readyStats, initiatedStats, paidStats, readyRows] = await Promise.all([
-          getLivestockFinanceVetStats(range, 'READY_TO_BE_PAID'),
-          getLivestockFinanceVetStats(range, 'PAYMENT_INITIATED'),
-          getLivestockFinanceVetStats(range, 'PAID'),
-          getVetsCommissionBreakdown(range, 'READY_TO_BE_PAID'),
+          getLivestockFinanceVetStats(detailRange, 'READY_TO_BE_PAID'),
+          getLivestockFinanceVetStats(detailRange, 'PAYMENT_INITIATED'),
+          getLivestockFinanceVetStats(detailRange, 'PAID'),
+          getVetsCommissionBreakdown(detailRange, 'READY_TO_BE_PAID'),
         ]);
         const readyCount = Number(readyStats.totalApplications ?? 0);
         const initiatedCount = Number(initiatedStats.totalApplications ?? 0);
@@ -274,13 +303,12 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
           paidCount,
         });
         setProducers(mapLivestockRows(readyRows));
-        setCycles((prev) =>
-          prev.map((c) =>
-            c.id === selectedId
-              ? { ...c, status, totalCommission, totalApplications, producerCount }
-              : c,
-          ),
-        );
+        patchSelectedCycleSummary({
+          status,
+          totalCommission,
+          totalApplications,
+          producerCount,
+        });
       }
     } catch {
       setProducers([]);
@@ -303,7 +331,9 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
     getLivestockFinanceVetStats,
     getVetsCommissionBreakdown,
     isMotor,
-    range,
+    patchSelectedCycleSummary,
+    rangeEndDate,
+    rangeStartDate,
     selectedId,
     showToast,
   ]);
