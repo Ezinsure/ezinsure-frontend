@@ -18,7 +18,13 @@ export const SONARWA_PRODUCTIONS_ENDPOINTS = {
 
   createImport: (): string => `${BASE}/imports`,
 
+  scanImport: (): string => `${BASE}/imports/scan`,
+
   getImport: (id: string): string => `${BASE}/imports/${id}`,
+
+  getImportMatch: (id: string): string => `${BASE}/imports/${id}/match`,
+
+  reimbursements: (): string => `${BASE}/reimbursements`,
 
   postImport: (id: string): string => `${BASE}/imports/${id}/post`,
 

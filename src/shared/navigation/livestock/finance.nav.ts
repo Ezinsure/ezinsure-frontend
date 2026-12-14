@@ -4,15 +4,10 @@ import {
   HelpCircle,
   UserCircle,
   Stethoscope,
-  Banknote,
   ClipboardList,
   RefreshCw,
   UserRoundSearch,
   CalendarRange,
-  BookOpen,
-  ScrollText,
-  Receipt,
-  Scale,
   Factory,
 } from 'lucide-react';
 import type { NavGroup } from '@/shared/navigation/types';
@@ -30,11 +25,6 @@ export const livestockFinanceNavigation: NavGroup[] = [
     label: 'Finance',
     items: [
       { href: `${base}/overview`, label: 'Overview', icon: LayoutDashboard },
-      { href: `${base}/ledger`, label: 'Ledger', icon: BookOpen },
-      { href: `${base}/payouts`, label: 'Payouts', icon: Banknote },
-      { href: `${base}/statements`, label: 'Statements', icon: ScrollText },
-      { href: `${base}/receipts`, label: 'Receipts', icon: Receipt },
-      { href: `${base}/mismatches`, label: 'Differences', icon: Scale },
     ],
   },
   {

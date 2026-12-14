@@ -31,7 +31,7 @@ export function SonarwaReconciliationTable({
         <div>
           <h2 className="text-sm font-semibold text-slate-900">SONARWA match</h2>
           <p className="mt-1 text-xs text-slate-500">
-            A line matches when the contract number and the client name are the same in SONARWA and in Ezinsure.
+            A line matches when the contract number is the same and the client name is at least 90% the same.
             {data
               ? ` ${data.counts.matched} match, ${data.counts.unmatched} do not.`
               : ''}
