@@ -23,6 +23,15 @@ export const LIVESTOCK_ANIMAL_TYPE_OPTIONS = [
   { value: 'Inka', label: 'Inka' },
   { value: 'Inkoko', label: 'Inkoko' },
   { value: 'Ingurube', label: 'Ingurube' },
+  { value: 'Ibihingwa', label: 'Ibihingwa' },
+] as const;
+
+export const CROP_VARIETY_OPTIONS = [
+  { value: 'Ibigori', label: 'Ibigori' },
+  { value: 'Ibishyimbo', label: 'Ibishyimbo' },
+  { value: 'Umuceri', label: 'Umuceri' },
+  { value: 'Ibirayi', label: 'Ibirayi' },
+  { value: 'Other', label: 'Other' },
 ] as const;
 
 /** Maps to API `sex` (Imbyeyi ≈ female, Imfizi ≈ male) */

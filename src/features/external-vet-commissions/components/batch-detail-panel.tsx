@@ -45,6 +45,11 @@ import {
   type ReviewLineInput,
   type StageReviewFilter,
 } from '../line-review';
+import {
+  summarizeLineVerification,
+  verificationGateMessage,
+  type SetLineVerificationInput,
+} from '../line-verification';
 import { linesFromBatch } from '../mappers';
 import { ExportIncludeDialog } from './export-include-dialog';
 import {
@@ -59,7 +64,15 @@ import { LineReviewSummaryBar } from './line-review-summary-bar';
 import { StageReviewBadge } from './stage-review-badge';
 import { ExternalVetStatusBadge } from './status-badge';
 import { LineStatusBadge } from './line-status-badge';
+import { LineVerificationBadge } from './line-verification-badge';
 import { useWindowedList, WindowedListFooter } from './windowed-rows';
+import type { LineVerificationStatus } from '../domain';
+import {
+  normalizeContractKey,
+  periodLabel as productionsPeriodLabel,
+  useSonarwaProductionsApi,
+  type SonarwaProductionsLookupHit,
+} from '@/features/sonarwa-productions';
 
 type Props = {
   batch: ExternalVetCommissionBatch | null;
@@ -76,6 +89,9 @@ type Props = {
     input: Omit<BulkReviewLinesInput, 'batchId' | 'stage'> & {
       lineIds: string[];
     },
+  ) => Promise<void>;
+  onSetLineVerification?: (
+    input: Omit<SetLineVerificationInput, 'batchId'> & { lineId: string },
   ) => Promise<void>;
   /** Portal audience — controls company-commission visibility. */
   viewRole?: ExternalVetsViewRole;
@@ -130,10 +146,15 @@ export function BatchDetailPanel({
   reviewBusy = false,
   onReviewLine,
   onBulkReviewLines,
+  onSetLineVerification,
   viewRole = 'admin',
 }: Props) {
   const { showToast, ToastContainer } = useToast();
   const { apiFetch } = useApiClient();
+  const productionsApi = useSonarwaProductionsApi();
+  const [productionHitByKey, setProductionHitByKey] = useState<
+    Map<string, SonarwaProductionsLookupHit>
+  >(() => new Map());
   const [exportOpen, setExportOpen] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [detailLine, setDetailLine] =
@@ -141,10 +162,16 @@ export function BatchDetailPanel({
   const [activeTab, setActiveTab] = useState<DetailTab>('lines');
   const [stageReviewFilter, setStageReviewFilter] =
     useState<StageReviewFilter>('needs_my_review');
+  const [verificationFilter, setVerificationFilter] = useState<
+    'all' | 'unverified'
+  >('all');
   const [selectedLineIds, setSelectedLineIds] = useState<Set<string>>(
     () => new Set(),
   );
   const [bulkDecision, setBulkDecision] = useState<LineReviewDecision | null>(
+    null,
+  );
+  const [verificationBusyId, setVerificationBusyId] = useState<string | null>(
     null,
   );
 
@@ -166,6 +193,30 @@ export function BatchDetailPanel({
     setSelectedLineIds(new Set());
     setBulkDecision(null);
   }, [batch?.id]);
+
+  useEffect(() => {
+    if (!batch?.lines?.length) {
+      setProductionHitByKey(new Map());
+      return;
+    }
+    let cancelled = false;
+    void productionsApi
+      .lookupContracts(batch.lines.map((line) => line.contract))
+      .then((hits) => {
+        if (cancelled) return;
+        const map = new Map<string, SonarwaProductionsLookupHit>();
+        for (const hit of hits) {
+          if (!map.has(hit.contractKey)) map.set(hit.contractKey, hit);
+        }
+        setProductionHitByKey(map);
+      })
+      .catch(() => {
+        if (!cancelled) setProductionHitByKey(new Map());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [batch?.id, batch?.lines, productionsApi]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -195,10 +246,12 @@ export function BatchDetailPanel({
     });
 
   const canBulkReview = canReviewLines && Boolean(onBulkReviewLines);
+  const canVerifyLines = canReviewLines && Boolean(onSetLineVerification);
 
   useEffect(() => {
     // Admin/finance open to work remaining; Sonarwa same pattern when reviewing.
     setStageReviewFilter(canReviewLines ? 'needs_my_review' : 'all');
+    setVerificationFilter('all');
     setSelectedLineIds(new Set());
   }, [batch?.id, canReviewLines]);
 
@@ -207,16 +260,64 @@ export function BatchDetailPanel({
     return summarizeStageReview(batch.lines, reviewStage, batch.status);
   }, [batch, canReviewLines, reviewStage]);
 
+  const verificationSummary = useMemo(
+    () => (batch ? summarizeLineVerification(batch.lines) : null),
+    [batch],
+  );
+
   const displayLines = useMemo(() => {
     if (!batch) return [];
-    if (!reviewStage || !canReviewLines) return batch.lines;
-    return filterAndSortLinesForStageReview(
-      batch.lines,
-      reviewStage,
-      batch.status,
-      stageReviewFilter,
-    );
-  }, [batch, canReviewLines, reviewStage, stageReviewFilter]);
+    let rows =
+      !reviewStage || !canReviewLines
+        ? batch.lines
+        : filterAndSortLinesForStageReview(
+            batch.lines,
+            reviewStage,
+            batch.status,
+            stageReviewFilter,
+          );
+    if (verificationFilter === 'unverified') {
+      rows = rows.filter(
+        (line) =>
+          line.lineStatus !== 'REJECTED' &&
+          line.verificationStatus !== 'VERIFIED_IN_SONARWA',
+      );
+    }
+    return rows;
+  }, [
+    batch,
+    canReviewLines,
+    reviewStage,
+    stageReviewFilter,
+    verificationFilter,
+  ]);
+
+  const applyVerification = useCallback(
+    async (lineId: string, status: LineVerificationStatus) => {
+      if (!onSetLineVerification) return;
+      setVerificationBusyId(lineId);
+      try {
+        await onSetLineVerification({ lineId, status });
+        const label =
+          status === 'VERIFIED_IN_SONARWA'
+            ? 'Verified in SONARWA'
+            : status === 'NOT_FOUND'
+              ? 'Marked not found'
+              : status === 'FRAUD_SUSPECT'
+                ? 'Flagged as fraud suspect'
+                : 'Reset to unverified';
+        showToast(label, 'success');
+      } catch (err) {
+        showToast(
+          err instanceof Error ? err.message : 'Verification update failed',
+          'error',
+        );
+      } finally {
+        setVerificationBusyId(null);
+      }
+    },
+    [onSetLineVerification, showToast],
+  );
 
   useEffect(() => {
     // Drop selections that are no longer in the filtered view.
@@ -321,21 +422,25 @@ export function BatchDetailPanel({
         lines,
         lineCount: lines.length,
       };
+      const exportOptions = {
+        includeCompanyCommission: showCompanyCommission,
+        viewRole,
+      };
       if (kind === 'excel') {
-        await exportExternalVetBatchDetailToExcel(payload);
+        await exportExternalVetBatchDetailToExcel(payload, exportOptions);
         showToast(
           `Exported ${lines.length} ${include === 'ALL' ? '' : `${include.toLowerCase().replace('_', ' ')} `}line${lines.length === 1 ? '' : 's'} to Excel`,
           'success',
         );
       } else {
-        await exportExternalVetBatchDetailToPdf(payload);
+        await exportExternalVetBatchDetailToPdf(payload, exportOptions);
         showToast(
           `Exported ${lines.length} line${lines.length === 1 ? '' : 's'} to PDF`,
           'success',
         );
       }
     },
-    [batch, showToast],
+    [batch, showCompanyCommission, showToast, viewRole],
   );
 
   const openLine = useCallback(
@@ -577,6 +682,26 @@ export function BatchDetailPanel({
                     showCompanyCommission={showCompanyCommission}
                     stageSummary={stageSummary}
                   />
+                ) : null}
+
+                {verificationSummary ? (
+                  <div
+                    className={`rounded-xl border px-3.5 py-3 text-sm sm:px-4 ${
+                      verificationSummary.blocking > 0
+                        ? 'border-amber-200 bg-amber-50 text-amber-950'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    }`}
+                  >
+                    <p className="font-semibold">
+                      SONARWA verification {verificationSummary.cleared} /{' '}
+                      {verificationSummary.total}
+                    </p>
+                    <p className="mt-0.5 text-xs opacity-90">
+                      {verificationSummary.blocking > 0
+                        ? verificationGateMessage(verificationSummary)
+                        : 'Every line is verified in SONARWA or rejected.'}
+                    </p>
+                  </div>
                 ) : null}
 
                 <section className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:p-4">
@@ -826,6 +951,48 @@ export function BatchDetailPanel({
                     </div>
                   ) : null}
 
+                  {verificationSummary ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(
+                        [
+                          {
+                            id: 'unverified' as const,
+                            label: 'Unverified only',
+                            count: verificationSummary.blocking,
+                          },
+                          {
+                            id: 'all' as const,
+                            label: 'All verifications',
+                            count: verificationSummary.total,
+                          },
+                        ] as const
+                      ).map((chip) => {
+                        const active = verificationFilter === chip.id;
+                        return (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => setVerificationFilter(chip.id)}
+                            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold ring-1 ring-inset transition-colors ${
+                              active
+                                ? 'bg-amber-800 text-white ring-amber-800'
+                                : 'bg-white text-slate-700 ring-slate-200 hover:bg-slate-50'
+                            }`}
+                          >
+                            {chip.label}
+                            <span
+                              className={
+                                active ? 'text-amber-200' : 'text-slate-400'
+                              }
+                            >
+                              {chip.count}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
                   {canBulkReview ? (
                     <div className="flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                       <label className="inline-flex items-center gap-2 text-xs text-slate-600">
@@ -925,6 +1092,9 @@ export function BatchDetailPanel({
                             >
                               Line status
                             </th>
+                            <th className="whitespace-nowrap bg-slate-50 px-3 py-2.5 font-medium">
+                              Verification
+                            </th>
                             {lineColumns.map((key) => (
                               <th
                                 key={key}
@@ -1006,7 +1176,101 @@ export function BatchDetailPanel({
                                     ) : null}
                                   </div>
                                 </td>
-                                {lineColumns.map((key) => (
+                                <td
+                                  className="whitespace-nowrap bg-inherit px-3 py-2.5"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <div className="flex flex-col gap-1.5">
+                                    <LineVerificationBadge
+                                      status={line.verificationStatus}
+                                    />
+                                    {canVerifyLines &&
+                                    line.lineStatus !== 'REJECTED' ? (
+                                      <div className="flex flex-wrap gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            reviewBusy ||
+                                            verificationBusyId === line.id
+                                          }
+                                          onClick={() =>
+                                            void applyVerification(
+                                              line.id,
+                                              'VERIFIED_IN_SONARWA',
+                                            )
+                                          }
+                                          className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+                                        >
+                                          Verify
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            reviewBusy ||
+                                            verificationBusyId === line.id
+                                          }
+                                          onClick={() =>
+                                            void applyVerification(
+                                              line.id,
+                                              'NOT_FOUND',
+                                            )
+                                          }
+                                          className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                                        >
+                                          Not found
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            reviewBusy ||
+                                            verificationBusyId === line.id
+                                          }
+                                          onClick={() =>
+                                            void applyVerification(
+                                              line.id,
+                                              'FRAUD_SUSPECT',
+                                            )
+                                          }
+                                          className="rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-50"
+                                        >
+                                          Fraud
+                                        </button>
+                                        {line.microchipNumber ? (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              try {
+                                                await navigator.clipboard.writeText(
+                                                  line.microchipNumber,
+                                                );
+                                                showToast(
+                                                  'Microchip copied',
+                                                  'success',
+                                                );
+                                              } catch {
+                                                showToast(
+                                                  'Could not copy microchip',
+                                                  'error',
+                                                );
+                                              }
+                                            }}
+                                            className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800 hover:bg-sky-100"
+                                          >
+                                            Copy chip
+                                          </button>
+                                        ) : null}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                </td>
+                                {lineColumns.map((key) => {
+                                  const productionHit =
+                                    key === 'contract'
+                                      ? productionHitByKey.get(
+                                          normalizeContractKey(line.contract),
+                                        )
+                                      : undefined;
+                                  return (
                                   <td
                                     key={key}
                                     className={`whitespace-nowrap px-3 py-2.5 ${
@@ -1024,9 +1288,30 @@ export function BatchDetailPanel({
                                         : ''
                                     }`}
                                   >
-                                    {formatCommissionLineCell(line, key)}
+                                    <div className="flex flex-col gap-0.5">
+                                      <span>
+                                        {formatCommissionLineCell(line, key)}
+                                      </span>
+                                      {key === 'contract' ? (
+                                        productionHit ? (
+                                          <span className="font-sans text-[10px] font-medium normal-case tracking-normal text-sky-700">
+                                            Found in SONARWA productions (
+                                            {productionsPeriodLabel(
+                                              productionHit.periodYear,
+                                              productionHit.periodMonth,
+                                            )}
+                                            )
+                                          </span>
+                                        ) : (
+                                          <span className="font-sans text-[10px] font-medium normal-case tracking-normal text-slate-400">
+                                            Not in imported productions yet
+                                          </span>
+                                        )
+                                      ) : null}
+                                    </div>
                                   </td>
-                                ))}
+                                  );
+                                })}
                               </tr>
                             );
                           })}

@@ -32,6 +32,7 @@ const SPECIES_OPTIONS: { value: LivestockSpeciesGroup; icon: string }[] = [
   { value: 'CATTLE', icon: '🐄' },
   { value: 'POULTRY', icon: '🐔' },
   { value: 'PIG', icon: '🐷' },
+  { value: 'CROP', icon: '🌾' },
 ];
 
 export function ApplicationIntakeStep({
@@ -80,7 +81,7 @@ export function ApplicationIntakeStep({
           Animal type for this application
         </h2>
         <p className="mt-1 text-xs text-slate-500">One species per application (industry standard).</p>
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {SPECIES_OPTIONS.map(({ value: v, icon }) => {
             const active = selection.speciesGroup === v;
             return (

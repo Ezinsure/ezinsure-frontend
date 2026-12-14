@@ -43,6 +43,8 @@ export interface LedgerLine {
   paidAt?: IsoDateTime;
   billedAt?: IsoDateTime;
   reimbursedAt?: IsoDateTime;
+  prodDate?: string | null;
+  effecDate?: string | null;
 
   payoutId?: string;
   payoutNumber?: string;
@@ -102,4 +104,6 @@ export interface LedgerLinesQuery extends PageQuery {
   hasOpenMismatch?: boolean;
   /** Matches contract, microchip, client and vet name. */
   search?: string;
+  /** Ask the API for up to 5000 rows for Excel and PDF export. */
+  exportAll?: boolean;
 }

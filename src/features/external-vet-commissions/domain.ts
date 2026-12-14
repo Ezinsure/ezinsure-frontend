@@ -264,6 +264,31 @@ export function filterLinesByIncludeStatus<T extends { lineStatus: ExternalVetLi
   return lines.filter((line) => line.lineStatus === include);
 }
 
+/**
+ * Chip / contract verification in SONARWA (orthogonal to approve/reject).
+ * Batch cannot advance while any non-rejected line stays UNVERIFIED /
+ * NOT_FOUND / FRAUD_SUSPECT — only VERIFIED_IN_SONARWA clears the gate.
+ */
+export const LINE_VERIFICATION_STATUSES = [
+  'UNVERIFIED',
+  'VERIFIED_IN_SONARWA',
+  'NOT_FOUND',
+  'FRAUD_SUSPECT',
+] as const;
+
+export type LineVerificationStatus =
+  (typeof LINE_VERIFICATION_STATUSES)[number];
+
+export const LINE_VERIFICATION_STATUS_LABELS: Record<
+  LineVerificationStatus,
+  string
+> = {
+  UNVERIFIED: 'Unverified',
+  VERIFIED_IN_SONARWA: 'Verified in SONARWA',
+  NOT_FOUND: 'Not found',
+  FRAUD_SUSPECT: 'Fraud suspect',
+};
+
 export type ExternalVetCommissionLine = {
   id: string;
   /** Display-only row counter; the sheet's "N°" column is never sent to the API. */
@@ -289,6 +314,11 @@ export type ExternalVetCommissionLine = {
   lineStatus: ExternalVetLineStatus;
   /** Append-only decisions from SONARWA / admin / finance. */
   reviewEvents: ExternalVetLineReviewEvent[];
+  /** External chip/contract verification — defaults to UNVERIFIED on submit. */
+  verificationStatus: LineVerificationStatus;
+  verifiedAt?: string;
+  verifiedByName?: string;
+  verificationNote?: string;
   /** Legacy SONARWA export columns; absent from the current claim form. */
   agent?: string;
   userName?: string;
@@ -474,7 +504,13 @@ export type CreateCommissionBatchInput = {
   companyCommissionPercent: number;
   lines: Omit<
     ExternalVetCommissionLine,
-    'id' | 'lineStatus' | 'reviewEvents'
+    | 'id'
+    | 'lineStatus'
+    | 'reviewEvents'
+    | 'verificationStatus'
+    | 'verifiedAt'
+    | 'verifiedByName'
+    | 'verificationNote'
   >[];
 };
 
@@ -490,7 +526,13 @@ export type UpdateCommissionBatchInput = {
   sourceFile?: File;
   lines?: Omit<
     ExternalVetCommissionLine,
-    'id' | 'lineStatus' | 'reviewEvents'
+    | 'id'
+    | 'lineStatus'
+    | 'reviewEvents'
+    | 'verificationStatus'
+    | 'verifiedAt'
+    | 'verifiedByName'
+    | 'verificationNote'
   >[];
 };
 
@@ -616,7 +658,16 @@ export function formatCommissionLineCell(
   line:
     | ExternalVetCommissionLine
     | Omit<ExternalVetCommissionLine, 'id'>
-    | Omit<ExternalVetCommissionLine, 'id' | 'lineStatus' | 'reviewEvents'>,
+    | Omit<
+        ExternalVetCommissionLine,
+        | 'id'
+        | 'lineStatus'
+        | 'reviewEvents'
+        | 'verificationStatus'
+        | 'verifiedAt'
+        | 'verifiedByName'
+        | 'verificationNote'
+      >,
   key: CommissionLineColumnKey,
 ): string {
   const value = line[key];
