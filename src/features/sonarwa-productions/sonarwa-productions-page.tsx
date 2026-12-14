@@ -7,11 +7,13 @@ import { useToast } from '@/components/ui/toast';
 import { useAuth } from '@/context/AuthContext';
 import { useSonarwaProductionsApi } from './api';
 import { SonarwaProductionsImportWizard } from './components/import-wizard';
+import { SonarwaReconciliationTable } from './components/reconciliation-table';
 import {
   periodLabel,
   type SonarwaPeriodSummary,
   type SonarwaProductionContract,
   type SonarwaProductionImport,
+  type SonarwaReconciliation,
 } from './domain';
 
 function money(value: number): string {
@@ -28,6 +30,7 @@ export function SonarwaProductionsPage() {
   const [summary, setSummary] = useState<SonarwaPeriodSummary | null>(null);
   const [imports, setImports] = useState<SonarwaProductionImport[]>([]);
   const [contracts, setContracts] = useState<SonarwaProductionContract[]>([]);
+  const [reconciliation, setReconciliation] = useState<SonarwaReconciliation | null>(null);
   const [loading, setLoading] = useState(true);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [postingId, setPostingId] = useState<string | null>(null);
@@ -35,10 +38,11 @@ export function SonarwaProductionsPage() {
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextSummary, nextImports, nextContracts] = await Promise.all([
+      const [nextSummary, nextImports, nextContracts, nextReconciliation] = await Promise.all([
         api.getPeriodSummary(periodYear, periodMonth),
         api.listImports({ periodYear, periodMonth }),
         api.listContracts({ periodYear, periodMonth }),
+        api.getReconciliation(periodYear, periodMonth).catch(() => null),
       ]);
       const postedIds = new Set(
         nextImports.filter((row) => row.status === 'POSTED').map((row) => row.id),
@@ -48,6 +52,7 @@ export function SonarwaProductionsPage() {
       setContracts(
         nextContracts.filter((row) => postedIds.has(row.importId)).slice(0, 100),
       );
+      setReconciliation(nextReconciliation);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Failed to load productions',
@@ -283,6 +288,8 @@ export function SonarwaProductionsPage() {
               </div>
             )}
           </section>
+
+          <SonarwaReconciliationTable data={reconciliation} />
         </>
       )}
 

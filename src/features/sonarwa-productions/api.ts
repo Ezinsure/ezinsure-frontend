@@ -11,6 +11,8 @@ import {
   type SonarwaProductionContract,
   type SonarwaProductionImport,
   type SonarwaProductionsLookupHit,
+  type SonarwaReconciliation,
+  type SonarwaReconciliationRow,
 } from './domain';
 import { SONARWA_PRODUCTIONS_ENDPOINTS } from './endpoints';
 import {
@@ -500,6 +502,50 @@ export function useSonarwaProductionsApi() {
     [apiFetch],
   );
 
+  const getReconciliation = useCallback(
+    async (periodYear: number, periodMonth: number): Promise<SonarwaReconciliation> => {
+      const response = await apiFetch(
+        SONARWA_PRODUCTIONS_ENDPOINTS.reconciliation(periodYear, periodMonth),
+      );
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, 'Failed to compare SONARWA lines'));
+      }
+      const payload = unwrapData<Record<string, unknown>>(await readJson(response));
+      const counts = asRecord(payload.counts);
+      const rows = Array.isArray(payload.rows) ? payload.rows : [];
+      return {
+        periodYear: Number(payload.periodYear) || periodYear,
+        periodMonth: Number(payload.periodMonth) || periodMonth,
+        counts: {
+          matched: Number(counts.matched) || 0,
+          unmatched: Number(counts.unmatched) || 0,
+          total: Number(counts.total) || rows.length,
+        },
+        truncated: Boolean(payload.truncated),
+        rows: rows.map((raw) => {
+          const row = asRecord(raw);
+          const match = row.match === 'MATCH' ? 'MATCH' : 'NO_MATCH';
+          return {
+            match,
+            reason:
+              row.reason === 'CLIENT_NAME' ||
+              row.reason === 'NOT_IN_EZINSURE' ||
+              row.reason === 'NOT_IN_SONARWA'
+                ? row.reason
+                : null,
+            contractKey: String(row.contractKey ?? ''),
+            contractRaw: String(row.contractRaw ?? ''),
+            sonarwaClientName: row.sonarwaClientName ? String(row.sonarwaClientName) : null,
+            ezinsureClientName: row.ezinsureClientName ? String(row.ezinsureClientName) : null,
+            ezinsureSource: row.ezinsureSource ? String(row.ezinsureSource) : null,
+            ezinsureLabel: row.ezinsureLabel ? String(row.ezinsureLabel) : null,
+          } satisfies SonarwaReconciliationRow;
+        }),
+      };
+    },
+    [apiFetch],
+  );
+
   return useMemo(
     () => ({
       listImports,
@@ -509,6 +555,7 @@ export function useSonarwaProductionsApi() {
       listContracts,
       getPeriodSummary,
       lookupContracts,
+      getReconciliation,
     }),
     [
       listImports,
@@ -518,6 +565,7 @@ export function useSonarwaProductionsApi() {
       listContracts,
       getPeriodSummary,
       lookupContracts,
+      getReconciliation,
     ],
   );
 }

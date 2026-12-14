@@ -52,4 +52,12 @@ export const SONARWA_PRODUCTIONS_ENDPOINTS = {
   },
 
   lookupContracts: (): string => `${BASE}/contracts/lookup`,
+
+  reconciliation: (periodYear: number, periodMonth: number): string => {
+    const search = new URLSearchParams({
+      periodYear: String(periodYear),
+      periodMonth: String(periodMonth),
+    });
+    return `${BASE}/reconciliation?${search.toString()}`;
+  },
 } as const;
