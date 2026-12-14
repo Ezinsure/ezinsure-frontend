@@ -98,6 +98,27 @@ export function periodLabel(year: number, month: number): string {
   return date.toLocaleString(undefined, { month: 'long', year: 'numeric' });
 }
 
+export type SonarwaMatch = 'MATCH' | 'NO_MATCH';
+
+export type SonarwaReconciliationRow = {
+  match: SonarwaMatch;
+  reason: 'CLIENT_NAME' | 'NOT_IN_EZINSURE' | 'NOT_IN_SONARWA' | null;
+  contractKey: string;
+  contractRaw: string;
+  sonarwaClientName: string | null;
+  ezinsureClientName: string | null;
+  ezinsureSource: string | null;
+  ezinsureLabel: string | null;
+};
+
+export type SonarwaReconciliation = {
+  periodYear: number;
+  periodMonth: number;
+  counts: { matched: number; unmatched: number; total: number };
+  truncated: boolean;
+  rows: SonarwaReconciliationRow[];
+};
+
 export function assertImportAmountsConsistent(input: {
   vetCommissionAmount: number;
   companyCommissionAmount: number;
