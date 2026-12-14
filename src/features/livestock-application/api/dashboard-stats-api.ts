@@ -14,6 +14,7 @@ export interface LivestockDashboardAnimalBreakdown {
   cows: number;
   pigs: number;
   chickens: number;
+  crops: number;
 }
 
 export interface LivestockDashboardStats {
@@ -39,7 +40,7 @@ function emptyStats(startDate: string, endDate: string): LivestockDashboardStats
   return {
     startDate,
     endDate,
-    animalsInsured: { cows: 0, pigs: 0, chickens: 0, total: 0 },
+    animalsInsured: { cows: 0, pigs: 0, chickens: 0, crops: 0, total: 0 },
     totalInsuredValue: 0,
     totalAgentCommissions: 0,
     totalCompanyCommissions: 0,
@@ -53,13 +54,15 @@ function aggregateFromApplications(
   endDate: string,
 ): LivestockDashboardStats {
   const stats = emptyStats(startDate, endDate);
-  stats.applicationsCount = applications.length;
+  stats.applicationsCount = applications.filter((app) => app.status !== 'REJECTED').length;
 
   for (const app of applications) {
+    if (app.status === 'REJECTED') continue;
     const lines = app.lineCount || 0;
     if (app.speciesGroup === 'CATTLE') stats.animalsInsured.cows += lines;
     else if (app.speciesGroup === 'PIG') stats.animalsInsured.pigs += lines;
     else if (app.speciesGroup === 'POULTRY') stats.animalsInsured.chickens += lines;
+    else if (app.speciesGroup === 'CROP') stats.animalsInsured.crops += lines;
 
     stats.totalInsuredValue += Number(app.totalSumAssured ?? 0);
     stats.totalAgentCommissions += Number(app.veterinaryCommission ?? 0);
@@ -74,7 +77,10 @@ function aggregateFromApplications(
   }
 
   stats.animalsInsured.total =
-    stats.animalsInsured.cows + stats.animalsInsured.pigs + stats.animalsInsured.chickens;
+    stats.animalsInsured.cows +
+    stats.animalsInsured.pigs +
+    stats.animalsInsured.chickens +
+    stats.animalsInsured.crops;
   return stats;
 }
 
@@ -95,6 +101,7 @@ function parseDashboardStats(
   const cows = Number(animals.cows ?? animals.totalCows ?? 0);
   const pigs = Number(animals.pigs ?? animals.totalPigs ?? 0);
   const chickens = Number(animals.chickens ?? animals.totalChickens ?? 0);
+  const crops = Number(animals.crops ?? animals.totalCrops ?? 0);
 
   return {
     startDate: String(row.startDate ?? startDate),
@@ -103,7 +110,8 @@ function parseDashboardStats(
       cows,
       pigs,
       chickens,
-      total: Number(animals.total ?? cows + pigs + chickens),
+      crops,
+      total: Number(animals.total ?? cows + pigs + chickens + crops),
     },
     totalInsuredValue: Number(row.totalInsuredValue ?? row.totalSumAssured ?? 0),
     totalAgentCommissions: Number(

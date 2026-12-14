@@ -5,6 +5,7 @@ import { Download, Plus, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   LIVESTOCK_ANIMAL_CATEGORY_OPTIONS,
+  CROP_VARIETY_OPTIONS,
   LIVESTOCK_ANIMAL_TYPE_OPTIONS,
   LIVESTOCK_BREED_OPTIONS,
 } from '@/features/livestock-application/constants';
@@ -230,7 +231,7 @@ export function LivestockItemsTable({
                     fieldName="breed"
                     value={item.breed}
                     onChange={(v) => onUpdate(item.id, { breed: v })}
-                    options={LIVESTOCK_BREED_OPTIONS}
+                    options={fixedAnimalType === 'Ibihingwa' ? CROP_VARIETY_OPTIONS : LIVESTOCK_BREED_OPTIONS}
                     disabled={disabled}
                     hideLabel
                   />

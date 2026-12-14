@@ -60,6 +60,9 @@ export function inferSpeciesGroup(animalType?: string, species?: string): Livest
   if (s.includes('ingurube') || s.includes('pig')) {
     return 'PIG';
   }
+  if (s.includes('ibihingwa') || s.includes('crop')) {
+    return 'CROP';
+  }
   return 'CATTLE';
 }
 

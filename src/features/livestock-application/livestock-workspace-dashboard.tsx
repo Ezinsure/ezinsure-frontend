@@ -12,6 +12,7 @@ import {
   PiggyBank,
   RefreshCw,
   Wallet,
+  Wheat,
 } from 'lucide-react';
 import { MainLayout } from '@/components/ui/main-layout';
 import { Button } from '@/components/ui/button';
@@ -206,13 +207,14 @@ export function LivestockWorkspaceDashboard({
             <div className="border-b border-slate-100 bg-[var(--main-blue,#1d4ed8)] px-6 py-4 text-white">
               <h2 className="text-lg font-semibold">Animals by type</h2>
               <p className="mt-1 text-sm text-blue-100">
-                Totals for cows, pigs, and chickens insured in the selected date range.
+                Totals for cows, pigs, chickens, and crops insured in the selected date range.
               </p>
             </div>
-            <div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2 lg:grid-cols-4">
               <AnimalTypeCard label="Cows" value={animals?.cows ?? 0} icon={Beef} />
               <AnimalTypeCard label="Pigs" value={animals?.pigs ?? 0} icon={PiggyBank} />
               <AnimalTypeCard label="Chickens" value={animals?.chickens ?? 0} icon={Bird} />
+              <AnimalTypeCard label="Crops" value={animals?.crops ?? 0} icon={Wheat} />
             </div>
           </section>
         </div>
