@@ -19,7 +19,7 @@ export function applicationRequiresSonarwaReview(
   application: Pick<LivestockApplicationPackage, 'speciesGroup' | 'lines'>,
 ): boolean {
   const group = application.speciesGroup;
-  if (group === 'POULTRY' || group === 'PIG') return true;
+  if (group === 'POULTRY' || group === 'PIG' || group === 'CROP') return true;
 
   const lines = application.lines ?? [];
   if (lines.length === 0) return false;
@@ -35,6 +35,9 @@ export function sonarwaRoutingReason(speciesGroup: LivestockSpeciesGroup, requir
   }
   if (speciesGroup === 'PIG') {
     return 'Pig applications always require SONARWA review.';
+  }
+  if (speciesGroup === 'CROP') {
+    return 'Crop applications always require SONARWA review.';
   }
   return 'One or more cattle lack a chip/eartag code — the whole application requires SONARWA review.';
 }
