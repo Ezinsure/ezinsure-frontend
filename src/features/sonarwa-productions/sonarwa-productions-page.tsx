@@ -6,14 +6,18 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
 import { useAuth } from '@/context/AuthContext';
 import { useSonarwaProductionsApi } from './api';
+import { SonarwaFileComparisonPanel } from './components/file-comparison';
 import { SonarwaProductionsImportWizard } from './components/import-wizard';
 import { SonarwaReconciliationTable } from './components/reconciliation-table';
+import { SonarwaReimbursedApplications } from './components/reimbursed-applications';
 import {
   periodLabel,
+  type SonarwaFileComparison,
   type SonarwaPeriodSummary,
   type SonarwaProductionContract,
   type SonarwaProductionImport,
   type SonarwaReconciliation,
+  type SonarwaReimbursementDesk,
 } from './domain';
 
 function money(value: number): string {
@@ -29,30 +33,41 @@ export function SonarwaProductionsPage() {
   const [periodMonth, setPeriodMonth] = useState(now.getMonth() + 1);
   const [summary, setSummary] = useState<SonarwaPeriodSummary | null>(null);
   const [imports, setImports] = useState<SonarwaProductionImport[]>([]);
+  const [fileDateImports, setFileDateImports] = useState<SonarwaProductionImport[]>([]);
   const [contracts, setContracts] = useState<SonarwaProductionContract[]>([]);
   const [reconciliation, setReconciliation] = useState<SonarwaReconciliation | null>(null);
+  const [comparison, setComparison] = useState<SonarwaFileComparison | null>(null);
+  const [desk, setDesk] = useState<SonarwaReimbursementDesk | null>(null);
   const [loading, setLoading] = useState(true);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [postingId, setPostingId] = useState<string | null>(null);
+  const [comparingId, setComparingId] = useState<string | null>(null);
+  const [marking, setMarking] = useState(false);
 
   const reload = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextSummary, nextImports, nextContracts, nextReconciliation] = await Promise.all([
+      const [nextSummary, nextImports, nextContracts, nextReconciliation, nextDesk, allImports] = await Promise.all([
         api.getPeriodSummary(periodYear, periodMonth),
         api.listImports({ periodYear, periodMonth }),
         api.listContracts({ periodYear, periodMonth }),
         api.getReconciliation(periodYear, periodMonth).catch(() => null),
+        api.getReimbursements().catch(() => null),
+        api.listImports().catch(() => [] as SonarwaProductionImport[]),
       ]);
       const postedIds = new Set(
         nextImports.filter((row) => row.status === 'POSTED').map((row) => row.id),
       );
       setSummary(nextSummary);
       setImports(nextImports);
+      setFileDateImports(
+        allImports.filter((row) => row.dateRangeSource === 'FILE_PROD_DATES').slice(0, 8),
+      );
       setContracts(
         nextContracts.filter((row) => postedIds.has(row.importId)).slice(0, 100),
       );
       setReconciliation(nextReconciliation);
+      if (nextDesk) setDesk(nextDesk);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Failed to load productions',
@@ -89,6 +104,18 @@ export function SonarwaProductionsPage() {
     ];
   }, [summary]);
 
+  async function handleCompare(id: string) {
+    setComparingId(id);
+    try {
+      setComparison(await api.getImportMatch(id));
+      showToast('Comparison updated', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Comparison failed', 'error');
+    } finally {
+      setComparingId(null);
+    }
+  }
+
   async function handlePost(id: string) {
     setPostingId(id);
     try {
@@ -111,8 +138,8 @@ export function SonarwaProductionsPage() {
             SONARWA productions
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-slate-600">
-            Import monthly SONARWA contract files, enter remittance amounts by
-            hand, and track how much is still owed to vets for each period.
+            Upload the commission file from SONARWA, see which applications it
+            pays, and record reimbursement once SONARWA has settled a batch.
           </p>
         </div>
         <Button onClick={() => setWizardOpen(true)}>
@@ -159,6 +186,29 @@ export function SonarwaProductionsPage() {
         </p>
       </div>
 
+      <SonarwaFileComparisonPanel data={comparison} />
+      <SonarwaReimbursedApplications
+        desk={desk}
+        canMark={user?.role === 'FINANCE'}
+        busy={marking}
+        onMark={(input) => {
+          setMarking(true);
+          void api
+            .markReimbursedBySonarwa(input)
+            .then(async () => {
+              showToast('Marked reimbursed by SONARWA', 'success');
+              setDesk(await api.getReimbursements());
+            })
+            .catch((err: unknown) => {
+              showToast(
+                err instanceof Error ? err.message : 'Failed to mark reimbursed',
+                'error',
+              );
+            })
+            .finally(() => setMarking(false));
+        }}
+      />
+
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-slate-600">
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -185,6 +235,42 @@ export function SonarwaProductionsPage() {
               </div>
             ))}
           </div>
+
+          {fileDateImports.length > 0 ? (
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="border-b border-slate-200 px-4 py-3">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Files compared by production dates
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  These uploads had no production month, so they are kept outside the month filter.
+                </p>
+              </div>
+              <ul className="divide-y divide-slate-100">
+                {fileDateImports.map((row) => (
+                  <li
+                    key={row.id}
+                    className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div>
+                      <p className="font-medium text-slate-900">{row.sourceFileName}</p>
+                      <p className="text-xs text-slate-500">
+                        {row.dateRangeFrom} to {row.dateRangeTo} · {row.contractCount} lines
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={comparingId === row.id}
+                      onClick={() => void handleCompare(row.id)}
+                    >
+                      Show comparison
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
 
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <div className="border-b border-slate-200 px-4 py-3">
@@ -216,6 +302,18 @@ export function SonarwaProductionsPage() {
                         {money(row.totalAmount)} · by {row.createdByName}
                       </p>
                     </div>
+                    <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={comparingId === row.id}
+                      onClick={() => void handleCompare(row.id)}
+                    >
+                      {comparingId === row.id ? (
+                        <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                      ) : null}
+                      Show comparison
+                    </Button>
                     {row.status === 'DRAFT' ? (
                       <Button
                         size="sm"
@@ -228,6 +326,7 @@ export function SonarwaProductionsPage() {
                         Post import
                       </Button>
                     ) : null}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -296,10 +395,13 @@ export function SonarwaProductionsPage() {
       <SonarwaProductionsImportWizard
         open={wizardOpen}
         onClose={() => setWizardOpen(false)}
-        onSaved={() => void reload()}
+        onScanned={(result) => {
+          setComparison(result);
+          showToast('File scanned. Review the three groups below.', 'success');
+          void reload();
+        }}
         defaultYear={periodYear}
         defaultMonth={periodMonth}
-        actorName={user?.fullName}
       />
     </div>
   );

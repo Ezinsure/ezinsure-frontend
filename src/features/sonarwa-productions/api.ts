@@ -13,6 +13,14 @@ import {
   type SonarwaProductionsLookupHit,
   type SonarwaReconciliation,
   type SonarwaReconciliationRow,
+  type SonarwaApplicationOnlyRow,
+  type SonarwaAwaitingBatch,
+  type SonarwaDateRange,
+  type SonarwaFileComparison,
+  type SonarwaFileMatchRow,
+  type SonarwaFileOnlyRow,
+  type SonarwaReimbursedApplication,
+  type SonarwaReimbursementDesk,
 } from './domain';
 import { SONARWA_PRODUCTIONS_ENDPOINTS } from './endpoints';
 import {
@@ -79,13 +87,149 @@ function mapImport(raw: unknown): SonarwaProductionImport {
         ? null
         : Number(row.fileCommissionPlusVatSum) || 0,
     contractCount: Number(row.contractCount) || 0,
+    dateRangeSource:
+      row.dateRangeSource === 'IMPORT_MONTH' || row.dateRangeSource === 'FILE_PROD_DATES'
+        ? row.dateRangeSource
+        : null,
+    dateRangeFrom: row.dateRangeFrom ? String(row.dateRangeFrom) : null,
+    dateRangeTo: row.dateRangeTo ? String(row.dateRangeTo) : null,
     status: (String(row.status ?? 'DRAFT').toUpperCase() as SonarwaProductionImport['status']),
     createdAt: String(row.createdAt ?? new Date().toISOString()),
-    createdByName: String(row.createdByName ?? 'Finance'),
+    createdByName: String(row.createdByName || asRecord(row.createdBy).name || 'Finance'),
     postedAt: typeof row.postedAt === 'string' ? row.postedAt : undefined,
     postedByName:
       typeof row.postedByName === 'string' ? row.postedByName : undefined,
     notes: typeof row.notes === 'string' ? row.notes : undefined,
+  };
+}
+
+function mapDateRange(raw: unknown): SonarwaDateRange {
+  const row = asRecord(raw);
+  const source = row.source === 'IMPORT_MONTH' ? 'IMPORT_MONTH' : 'FILE_PROD_DATES';
+  return {
+    source,
+    from: String(row.from ?? ''),
+    to: String(row.to ?? ''),
+    periodYear: row.periodYear == null ? null : Number(row.periodYear) || null,
+    periodMonth: row.periodMonth == null ? null : Number(row.periodMonth) || null,
+    fileProdDateMin: row.fileProdDateMin ? String(row.fileProdDateMin) : null,
+    fileProdDateMax: row.fileProdDateMax ? String(row.fileProdDateMax) : null,
+    summary: String(row.summary ?? ''),
+    nameMatchPercent: Number(row.nameMatchPercent) || 90,
+  };
+}
+
+function mapFileMatch(raw: unknown): SonarwaFileMatchRow {
+  const row = asRecord(raw);
+  return {
+    contractKey: String(row.contractKey ?? ''),
+    contractRaw: String(row.contractRaw ?? ''),
+    fileClientName: row.fileClientName ? String(row.fileClientName) : null,
+    applicationClientName: row.applicationClientName ? String(row.applicationClientName) : null,
+    nameScore: Number(row.nameScore) || 0,
+    prodDate: row.prodDate ? String(row.prodDate) : null,
+    applicationProdDate: row.applicationProdDate ? String(row.applicationProdDate) : null,
+    sonarwaAmount: Number(row.sonarwaAmount) || 0,
+    vetCommission: Number(row.vetCommission) || 0,
+    companyCommission: Number(row.companyCommission) || 0,
+    applicationVetCommission: Number(row.applicationVetCommission) || 0,
+    applicationCompanyCommission: Number(row.applicationCompanyCommission) || 0,
+    applicationId: String(row.applicationId ?? ''),
+    applicationSource: String(row.applicationSource ?? ''),
+    batchId: row.batchId ? String(row.batchId) : null,
+    batchNumber: row.batchNumber ? String(row.batchNumber) : null,
+    batchStatus: row.batchStatus ? String(row.batchStatus) : null,
+    vetName: row.vetName ? String(row.vetName) : null,
+  };
+}
+
+function mapFileOnly(raw: unknown): SonarwaFileOnlyRow {
+  const row = asRecord(raw);
+  const reason = row.unmatchedReason;
+  return {
+    rowIndex: Number(row.rowIndex) || 0,
+    contractKey: String(row.contractKey ?? ''),
+    contractRaw: String(row.contractRaw ?? ''),
+    clientName: row.clientName ? String(row.clientName) : null,
+    prodDate: row.prodDate ? String(row.prodDate) : null,
+    unmatchedReason:
+      reason === 'NAME' || reason === 'MISSING_CONTRACT' ? reason : 'NOT_IN_SYSTEM',
+    sonarwaAmount: Number(row.sonarwaAmount) || 0,
+    vetCommission: Number(row.vetCommission) || 0,
+    companyCommission: Number(row.companyCommission) || 0,
+  };
+}
+
+function mapApplicationOnly(raw: unknown): SonarwaApplicationOnlyRow {
+  const row = asRecord(raw);
+  return {
+    id: String(row.id ?? ''),
+    contractKey: row.contractKey ? String(row.contractKey) : null,
+    contract: row.contract ? String(row.contract) : null,
+    clientName: row.clientName ? String(row.clientName) : null,
+    prodDate: row.prodDate ? String(row.prodDate) : null,
+    vetCommission: Number(row.vetCommission) || 0,
+    companyCommission: Number(row.companyCommission) || 0,
+    applicationSource: String(row.applicationSource ?? ''),
+    batchId: row.batchId ? String(row.batchId) : null,
+    batchNumber: row.batchNumber ? String(row.batchNumber) : null,
+    batchStatus: row.batchStatus ? String(row.batchStatus) : null,
+    vetName: row.vetName ? String(row.vetName) : null,
+  };
+}
+
+function mapComparison(payload: unknown): SonarwaFileComparison {
+  const row = asRecord(unwrapData<unknown>(payload));
+  const imported = asRecord(row.import);
+  const counts = asRecord(row.counts);
+  return {
+    importId: String(imported.id ?? ''),
+    sourceFileName: String(imported.sourceFileName ?? ''),
+    warnings: Array.isArray(row.warnings) ? row.warnings.map((item) => String(item)) : [],
+    dateRange: mapDateRange(row.dateRange),
+    counts: {
+      matches: Number(counts.matches) || 0,
+      fileOnly: Number(counts.fileOnly) || 0,
+      applicationsOnly: Number(counts.applicationsOnly) || 0,
+    },
+    truncated: Boolean(row.truncated),
+    matches: asArray(row.matches).map(mapFileMatch),
+    fileOnly: asArray(row.fileOnly).map(mapFileOnly),
+    applicationsOnly: asArray(row.applicationsOnly).map(mapApplicationOnly),
+  };
+}
+
+function mapReimbursed(raw: unknown): SonarwaReimbursedApplication {
+  const row = asRecord(raw);
+  return {
+    id: String(row.id ?? ''),
+    applicationSource: String(row.applicationSource ?? ''),
+    clientName: row.clientName ? String(row.clientName) : null,
+    contract: row.contract ? String(row.contract) : null,
+    contractKey: String(row.contractKey ?? ''),
+    prodDate: row.prodDate ? String(row.prodDate) : null,
+    vetName: row.vetName ? String(row.vetName) : null,
+    vetCommission: Number(row.vetCommission) || 0,
+    companyCommission: Number(row.companyCommission) || 0,
+    batchId: row.batchId ? String(row.batchId) : null,
+    batchNumber: row.batchNumber ? String(row.batchNumber) : null,
+    batchStatus: row.batchStatus ? String(row.batchStatus) : null,
+    reimbursedAt: row.reimbursedAt ? String(row.reimbursedAt) : null,
+    reimbursementReference: row.reimbursementReference ? String(row.reimbursementReference) : null,
+  };
+}
+
+function mapAwaiting(raw: unknown): SonarwaAwaitingBatch {
+  const row = asRecord(raw);
+  return {
+    id: String(row.id ?? ''),
+    batchNumber: String(row.batchNumber ?? ''),
+    payeeName: row.payeeName ? String(row.payeeName) : null,
+    lineCount: Number(row.lineCount) || 0,
+    vetCommission: Number(row.vetCommission) || 0,
+    companyCommission: Number(row.companyCommission) || 0,
+    exportReference: row.exportReference ? String(row.exportReference) : null,
+    awaitingSince: row.awaitingSince ? String(row.awaitingSince) : null,
   };
 }
 
@@ -546,6 +690,80 @@ export function useSonarwaProductionsApi() {
     [apiFetch],
   );
 
+  const scanImport = useCallback(
+    async (
+      file: File,
+      period?: { periodYear: number; periodMonth: number },
+    ): Promise<SonarwaFileComparison> => {
+      const body = new FormData();
+      body.append('file', file);
+      if (period) {
+        body.append('periodYear', String(period.periodYear));
+        body.append('periodMonth', String(period.periodMonth));
+      }
+      const response = await apiFetch(SONARWA_PRODUCTIONS_ENDPOINTS.scanImport(), {
+        method: 'POST',
+        body,
+      });
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, 'Failed to scan the SONARWA file'));
+      }
+      return mapComparison(await readJson(response));
+    },
+    [apiFetch],
+  );
+
+  const getImportMatch = useCallback(
+    async (id: string): Promise<SonarwaFileComparison> => {
+      const response = await apiFetch(SONARWA_PRODUCTIONS_ENDPOINTS.getImportMatch(id));
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, 'Failed to compare this import'));
+      }
+      return mapComparison(await readJson(response));
+    },
+    [apiFetch],
+  );
+
+  const getReimbursements = useCallback(async (): Promise<SonarwaReimbursementDesk> => {
+    const response = await apiFetch(SONARWA_PRODUCTIONS_ENDPOINTS.reimbursements());
+    if (!response.ok) {
+      throw new Error(await errorMessage(response, 'Failed to load reimbursed applications'));
+    }
+    const row = asRecord(unwrapData<unknown>(await readJson(response)));
+    return {
+      reimbursedCount: Number(row.reimbursedCount) || 0,
+      reimbursedTruncated: Boolean(row.reimbursedTruncated),
+      applications: asArray(row.applications).map(mapReimbursed),
+      awaiting: asArray(row.awaiting).map(mapAwaiting),
+    };
+  }, [apiFetch]);
+
+  const markReimbursedBySonarwa = useCallback(
+    async (input: {
+      batchIds: string[];
+      reimbursedAt?: string;
+      reimbursementReference: string;
+    }): Promise<void> => {
+      const response = await apiFetch(
+        EXTERNAL_VET_COMMISSION_ENDPOINTS.markReimbursedBySonarwa(),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            batchIds: input.batchIds,
+            ids: input.batchIds,
+            reimbursedAt: input.reimbursedAt,
+            reimbursementReference: input.reimbursementReference,
+          }),
+        },
+      );
+      if (!response.ok) {
+        throw new Error(await errorMessage(response, 'Failed to mark reimbursed by SONARWA'));
+      }
+    },
+    [apiFetch],
+  );
+
   return useMemo(
     () => ({
       listImports,
@@ -556,6 +774,10 @@ export function useSonarwaProductionsApi() {
       getPeriodSummary,
       lookupContracts,
       getReconciliation,
+      scanImport,
+      getImportMatch,
+      getReimbursements,
+      markReimbursedBySonarwa,
     }),
     [
       listImports,
@@ -566,6 +788,10 @@ export function useSonarwaProductionsApi() {
       getPeriodSummary,
       lookupContracts,
       getReconciliation,
+      scanImport,
+      getImportMatch,
+      getReimbursements,
+      markReimbursedBySonarwa,
     ],
   );
 }
