@@ -8,7 +8,6 @@ import {
   ArrowUpDown,
   BarChart3,
   Calendar,
-  Download,
   FileText,
   Loader2,
   Search,
@@ -28,7 +27,12 @@ import {
   YAxis,
 } from 'recharts';
 import { Button } from '@/components/ui/button';
+import { DataExportActions } from '@/components/ui/data-export-actions';
 import { useToast } from '@/components/ui/toast';
+import {
+  exportVetPerformanceToExcel,
+  exportVetPerformanceToPdf,
+} from '@/features/livestock-application/export/vet-performance-exports';
 import { LivestockApplicationsPagination } from '@/features/livestock-application/components/shared/livestock-applications-pagination';
 import { VetApplicationsDrawer } from '@/features/livestock-application/components/analytics/vet-applications-drawer';
 import type { LivestockApplicationViewRole } from '@/features/livestock-application/domain/application-types';
@@ -84,7 +88,13 @@ export default function VetAnalyticsPage({ viewRole }: VetAnalyticsPageProps) {
   const filteredRows = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     const rows = query
-      ? vetRows.filter((row) => row.vetName.toLowerCase().includes(query))
+      ? vetRows.filter((row) =>
+          [row.vetName, row.email, row.phoneNumber, row.district, row.province]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase()
+            .includes(query),
+        )
       : [...vetRows];
 
     rows.sort((a, b) => {
@@ -134,39 +144,23 @@ export default function VetAnalyticsPage({ viewRole }: VetAnalyticsPageProps) {
     setCurrentPage(1);
   }, []);
 
-  const handleExportCsv = useCallback(() => {
+  const handleExportExcel = useCallback(async () => {
     if (filteredRows.length === 0) {
       showToast('No veterinarians to export for the current filters.', 'error');
       return;
     }
-    const headers = [
-      'Veterinarian',
-      'Applications',
-      'Total insured value (RWF)',
-      'Total commission (RWF)',
-      'Average commission (RWF)',
-    ];
-    const rows = filteredRows.map((row) => [
-      row.vetName,
-      String(row.totalApplications),
-      String(Math.round(row.totalInsuranceAmount)),
-      String(Math.round(row.totalCommission)),
-      String(Math.round(row.averageCommission)),
-    ]);
-    const csv = [headers, ...rows]
-      .map((line) => line.map((cell) => `"${cell.replace(/"/g, '""')}"`).join(','))
-      .join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `vet-analytics-${startDate}-to-${endDate}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    showToast('Veterinary analytics exported to CSV.', 'success');
-  }, [filteredRows, startDate, endDate, showToast]);
+    await exportVetPerformanceToExcel({ rows: filteredRows, startDate, endDate, searchQuery });
+    showToast('Vet performance exported to Excel.', 'success');
+  }, [endDate, filteredRows, searchQuery, showToast, startDate]);
+
+  const handleExportPdf = useCallback(async () => {
+    if (filteredRows.length === 0) {
+      showToast('No veterinarians to export for the current filters.', 'error');
+      return;
+    }
+    await exportVetPerformanceToPdf({ rows: filteredRows, startDate, endDate, searchQuery });
+    showToast('Vet performance exported to PDF.', 'success');
+  }, [endDate, filteredRows, searchQuery, showToast, startDate]);
 
   const SortIcon = ({ field }: { field: SortField }) => {
     if (sortField !== field) return <ArrowUpDown className="h-3.5 w-3.5 opacity-40" />;
@@ -190,23 +184,20 @@ export default function VetAnalyticsPage({ viewRole }: VetAnalyticsPageProps) {
             <Stethoscope className="h-6 w-6 text-blue-700" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold text-slate-900">Veterinary analytics</h1>
+            <h1 className="text-2xl font-semibold text-slate-900">Vet performance</h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
               Performance summary per veterinarian for the selected period — insured value written and
-              commissions earned. Open a veterinarian to review each application one by one.
+              commissions earned. Rejected applications are left out of these totals. Open a veterinarian
+              to review each application one by one.
             </p>
           </div>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={handleExportCsv}
+        <DataExportActions
+          onExportExcel={handleExportExcel}
+          onExportPdf={handleExportPdf}
           disabled={isLoading || filteredRows.length === 0}
           className="shrink-0"
-        >
-          <Download className="mr-2 h-4 w-4" />
-          Export CSV
-        </Button>
+        />
       </div>
 
       {/* Date range */}
@@ -418,6 +409,11 @@ export default function VetAnalyticsPage({ viewRole }: VetAnalyticsPageProps) {
                       </td>
                       <td className="px-4 py-3">
                         <p className="font-medium text-slate-900">{row.vetName}</p>
+                        <p className="text-xs text-slate-500">
+                          {[row.phoneNumber, row.district || row.province].filter(Boolean).join(' · ') ||
+                            row.email ||
+                            '—'}
+                        </p>
                       </td>
                       <td className="px-4 py-3 text-slate-700">{row.totalApplications}</td>
                       <td className="px-4 py-3 font-medium text-slate-900">
