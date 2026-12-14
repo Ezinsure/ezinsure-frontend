@@ -75,7 +75,7 @@ export function LedgerFilters({ values, onChange, onReset }: LedgerFiltersProps)
 
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Stage">
         <span className="mr-1 text-xs font-medium uppercase tracking-wide text-slate-500">Stage</span>
-        {LEDGER_STAGES.map((stage) => (
+        {LEDGER_STAGES.filter((stage) => stage !== 'REJECTED').map((stage) => (
           <FilterChip
             key={stage}
             size="sm"
