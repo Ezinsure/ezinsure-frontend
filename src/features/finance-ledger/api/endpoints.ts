@@ -77,7 +77,7 @@ export const FINANCE_LEDGER_ENDPOINTS = {
   /** GET — every line in every stage (paginated). */
   lines: (q: LedgerLinesQuery): string =>
     withQuery(`${BASE}/lines`, {
-      ...pageParams(q),
+      ...(q.exportAll ? { page: 1, pageSize: 5000, sort: q.sort, export: 1 } : pageParams(q)),
       ...periodParams(q.period),
       module: q.module,
       stage: asList(q.stage),

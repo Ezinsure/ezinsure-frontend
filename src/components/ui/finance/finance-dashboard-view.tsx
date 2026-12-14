@@ -17,8 +17,13 @@ import {
   ArrowDown,
 } from 'lucide-react';
 import { MainLayout } from '@/components/ui/main-layout';
+import { DataExportActions } from '@/components/ui/data-export-actions';
 import { useToast } from '@/components/ui/toast';
 import { Button } from '@/components/ui/button';
+import {
+  exportFinanceSettlementToExcel,
+  exportFinanceSettlementToPdf,
+} from '@/shared/export/finance-settlement-exports';
 import { useFinanceApi } from './finance-api';
 import type { FinanceAgent, FinanceAgentTotals, FinanceDateRange } from './finance-domain';
 import FinanceApplicationsByAgentModalUI from './finance-applications-by-agent-modal-ui';
@@ -216,6 +221,44 @@ export default function FinanceDashboardView() {
     URL.revokeObjectURL(url);
   };
 
+  const settlementRows = () =>
+    sortedAgents.map((agent) => ({
+      name: agent.name,
+      email: agent.email,
+      phoneNumber: agent.phoneNumber,
+      bankName: agent.bankName,
+      bankAccountNumber: agent.bankAccountNumber,
+      applicationsCount: agent.applicationsCount,
+      totalCommission: agent.totalCommission,
+    }));
+
+  const settlementParams = () => ({
+    rows: settlementRows(),
+    title: 'Finance settlement',
+    filenameBase: 'finance_settlement',
+    startDate: range.startDate,
+    endDate: range.endDate,
+    statusLabel: applicationStatus,
+  });
+
+  const exportExcel = async () => {
+    if (!sortedAgents.length) {
+      showToast('No agents to export for the selected date range.', 'info');
+      return;
+    }
+    await exportFinanceSettlementToExcel(settlementParams());
+    showToast('Finance sheet exported to Excel.', 'success');
+  };
+
+  const exportPdf = async () => {
+    if (!sortedAgents.length) {
+      showToast('No agents to export for the selected date range.', 'info');
+      return;
+    }
+    await exportFinanceSettlementToPdf(settlementParams());
+    showToast('Finance sheet exported to PDF.', 'success');
+  };
+
   const initiatePayment = async () => {
     setIsInitiatingPayment(true);
     try {
@@ -247,6 +290,13 @@ export default function FinanceDashboardView() {
               </div>
 
               <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+                <DataExportActions
+                  onExportExcel={exportExcel}
+                  onExportPdf={exportPdf}
+                  disabled={sortedAgents.length === 0}
+                  excelLabel="Export Excel"
+                  pdfLabel="Export PDF"
+                />
                 <Button
                   onClick={downloadPayoutSheet}
                   variant="outline"
@@ -254,7 +304,7 @@ export default function FinanceDashboardView() {
                   className="border-white/40 bg-white/5 text-white hover:bg-white/15 gap-2 rounded-xl"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
-                  <span className="text-sm font-medium">Download payout sheet</span>
+                  <span className="text-sm font-medium">Download CSV</span>
                 </Button>
                 <Button
                   onClick={initiatePayment}
