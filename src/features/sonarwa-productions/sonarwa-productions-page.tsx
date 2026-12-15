@@ -20,8 +20,30 @@ import {
   type SonarwaReimbursementDesk,
 } from './domain';
 
+type ProductionsTab = 'reimbursed' | 'fileOnly' | 'oursOnly' | 'sheets';
+
+const TABS: Array<{ id: ProductionsTab; label: string }> = [
+  { id: 'reimbursed', label: 'Reimbursed applications' },
+  { id: 'fileOnly', label: 'In SONARWA, not on our side' },
+  { id: 'oursOnly', label: 'On our side, not in the uploaded sheet' },
+  { id: 'sheets', label: 'Uploaded sheets' },
+];
+
 function money(value: number): string {
   return `${value.toLocaleString('en-US')} RWF`;
+}
+
+function uploadedAt(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || '—';
+  return date.toLocaleString(undefined, {
+    timeZone: 'Africa/Johannesburg',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 export function SonarwaProductionsPage() {
@@ -32,8 +54,8 @@ export function SonarwaProductionsPage() {
   const [periodYear, setPeriodYear] = useState(now.getFullYear());
   const [periodMonth, setPeriodMonth] = useState(now.getMonth() + 1);
   const [summary, setSummary] = useState<SonarwaPeriodSummary | null>(null);
-  const [imports, setImports] = useState<SonarwaProductionImport[]>([]);
-  const [fileDateImports, setFileDateImports] = useState<SonarwaProductionImport[]>([]);
+  const [sheets, setSheets] = useState<SonarwaProductionImport[]>([]);
+  const [tab, setTab] = useState<ProductionsTab>('reimbursed');
   const [contracts, setContracts] = useState<SonarwaProductionContract[]>([]);
   const [reconciliation, setReconciliation] = useState<SonarwaReconciliation | null>(null);
   const [comparison, setComparison] = useState<SonarwaFileComparison | null>(null);
@@ -59,9 +81,8 @@ export function SonarwaProductionsPage() {
         nextImports.filter((row) => row.status === 'POSTED').map((row) => row.id),
       );
       setSummary(nextSummary);
-      setImports(nextImports);
-      setFileDateImports(
-        allImports.filter((row) => row.dateRangeSource === 'FILE_PROD_DATES').slice(0, 8),
+      setSheets(
+        [...allImports].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
       );
       setContracts(
         nextContracts.filter((row) => postedIds.has(row.importId)).slice(0, 100),
@@ -186,28 +207,76 @@ export function SonarwaProductionsPage() {
         </p>
       </div>
 
-      <SonarwaFileComparisonPanel data={comparison} />
-      <SonarwaReimbursedApplications
-        desk={desk}
-        canMark={user?.role === 'FINANCE'}
-        busy={marking}
-        onMark={(input) => {
-          setMarking(true);
-          void api
-            .markReimbursedBySonarwa(input)
-            .then(async () => {
-              showToast('Marked reimbursed by SONARWA', 'success');
-              setDesk(await api.getReimbursements());
-            })
-            .catch((err: unknown) => {
-              showToast(
-                err instanceof Error ? err.message : 'Failed to mark reimbursed',
-                'error',
-              );
-            })
-            .finally(() => setMarking(false));
-        }}
-      />
+      <div
+        className="flex flex-wrap gap-1 border-b border-slate-200"
+        role="tablist"
+        aria-label="SONARWA productions"
+      >
+        {TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`sonarwa-tab-${item.id}`}
+            aria-selected={tab === item.id}
+            aria-controls={`sonarwa-panel-${item.id}`}
+            tabIndex={tab === item.id ? 0 : -1}
+            onClick={() => setTab(item.id)}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--portal-primary)] ${
+              tab === item.id
+                ? 'border-[var(--portal-primary)] text-[var(--portal-primary)]'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      <div role="tabpanel" id={`sonarwa-panel-${tab}`} aria-labelledby={`sonarwa-tab-${tab}`}>
+        {tab === 'reimbursed' ? (
+          <SonarwaReimbursedApplications
+            desk={desk}
+            canMark={user?.role === 'FINANCE'}
+            busy={marking}
+            onMark={(input) => {
+              setMarking(true);
+              void api
+                .markReimbursedBySonarwa(input)
+                .then(async () => {
+                  showToast('Marked reimbursed by SONARWA', 'success');
+                  setDesk(await api.getReimbursements());
+                })
+                .catch((err: unknown) => {
+                  showToast(
+                    err instanceof Error ? err.message : 'Failed to mark reimbursed',
+                    'error',
+                  );
+                })
+                .finally(() => setMarking(false));
+            }}
+          />
+        ) : null}
+        {tab === 'fileOnly' ? (
+          <SonarwaFileComparisonPanel data={comparison} lockedGroup="fileOnly" />
+        ) : null}
+        {tab === 'oursOnly' ? (
+          <SonarwaFileComparisonPanel data={comparison} lockedGroup="applicationsOnly" />
+        ) : null}
+        {tab === 'sheets' ? (
+          <UploadedSheets
+            sheets={sheets}
+            activeId={comparison?.importId ?? null}
+            comparingId={comparingId}
+            postingId={postingId}
+            onOpen={(id) => {
+              setTab('fileOnly');
+              void handleCompare(id);
+            }}
+            onPost={(id) => void handlePost(id)}
+          />
+        ) : null}
+      </div>
 
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-slate-600">
@@ -235,103 +304,6 @@ export function SonarwaProductionsPage() {
               </div>
             ))}
           </div>
-
-          {fileDateImports.length > 0 ? (
-            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-              <div className="border-b border-slate-200 px-4 py-3">
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Files compared by production dates
-                </h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  These uploads had no production month, so they are kept outside the month filter.
-                </p>
-              </div>
-              <ul className="divide-y divide-slate-100">
-                {fileDateImports.map((row) => (
-                  <li
-                    key={row.id}
-                    className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <p className="font-medium text-slate-900">{row.sourceFileName}</p>
-                      <p className="text-xs text-slate-500">
-                        {row.dateRangeFrom} to {row.dateRangeTo} · {row.contractCount} lines
-                      </p>
-                    </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={comparingId === row.id}
-                      onClick={() => void handleCompare(row.id)}
-                    >
-                      Show comparison
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="border-b border-slate-200 px-4 py-3">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Imports for this period
-              </h2>
-            </div>
-            {imports.length === 0 ? (
-              <p className="px-4 py-8 text-sm text-slate-500">
-                No imports yet for {periodLabel(periodYear, periodMonth)}.
-              </p>
-            ) : (
-              <ul className="divide-y divide-slate-100">
-                {imports.map((row) => (
-                  <li
-                    key={row.id}
-                    className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div>
-                      <p className="font-medium text-slate-900">
-                        {row.sourceFileName}{' '}
-                        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                          {row.status}
-                        </span>
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {row.contractCount} contracts · vet{' '}
-                        {money(row.vetCommissionAmount)} · total{' '}
-                        {money(row.totalAmount)} · by {row.createdByName}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={comparingId === row.id}
-                      onClick={() => void handleCompare(row.id)}
-                    >
-                      {comparingId === row.id ? (
-                        <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                      ) : null}
-                      Show comparison
-                    </Button>
-                    {row.status === 'DRAFT' ? (
-                      <Button
-                        size="sm"
-                        disabled={postingId === row.id}
-                        onClick={() => void handlePost(row.id)}
-                      >
-                        {postingId === row.id ? (
-                          <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-                        ) : null}
-                        Post import
-                      </Button>
-                    ) : null}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
 
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <div className="border-b border-slate-200 px-4 py-3">
@@ -397,12 +369,103 @@ export function SonarwaProductionsPage() {
         onClose={() => setWizardOpen(false)}
         onScanned={(result) => {
           setComparison(result);
-          showToast('File scanned. Review the three groups below.', 'success');
+          setTab('fileOnly');
+          showToast('File scanned and saved to the upload history.', 'success');
           void reload();
         }}
         defaultYear={periodYear}
         defaultMonth={periodMonth}
       />
+    </div>
+  );
+}
+
+function UploadedSheets({
+  sheets,
+  activeId,
+  comparingId,
+  postingId,
+  onOpen,
+  onPost,
+}: {
+  sheets: SonarwaProductionImport[];
+  activeId: string | null;
+  comparingId: string | null;
+  postingId: string | null;
+  onOpen: (id: string) => void;
+  onPost: (id: string) => void;
+}) {
+  if (!sheets.length) {
+    return (
+      <p className="py-8 text-sm text-slate-600">
+        No sheets have been uploaded yet. Import file saves each workbook on the server.
+      </p>
+    );
+  }
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="min-w-full text-left text-sm">
+        <thead className="text-xs uppercase tracking-wide text-slate-500">
+          <tr>
+            <th className="px-3 py-2 font-medium">Sheet</th>
+            <th className="px-3 py-2 font-medium">Uploaded</th>
+            <th className="px-3 py-2 font-medium">Lines</th>
+            <th className="px-3 py-2 font-medium">Date range</th>
+            <th className="px-3 py-2 font-medium">Status</th>
+            <th className="px-3 py-2 font-medium" />
+          </tr>
+        </thead>
+        <tbody>
+          {sheets.map((row) => (
+            <tr key={row.id} className="border-t border-slate-100">
+              <td className="px-3 py-2">
+                <div className="font-medium text-slate-900">{row.sourceFileName}</div>
+                <div className="text-xs text-slate-500">{row.createdByName}</div>
+              </td>
+              <td className="px-3 py-2 whitespace-nowrap">{uploadedAt(row.createdAt)}</td>
+              <td className="px-3 py-2 tabular-nums">{row.contractCount}</td>
+              <td className="px-3 py-2 text-xs text-slate-600">
+                {row.dateRangeFrom && row.dateRangeTo
+                  ? `${row.dateRangeFrom} to ${row.dateRangeTo}`
+                  : row.periodYear
+                    ? periodLabel(row.periodYear, row.periodMonth)
+                    : '—'}
+              </td>
+              <td className="px-3 py-2 text-xs uppercase tracking-wide text-slate-500">
+                {activeId === row.id ? 'Showing' : row.status}
+              </td>
+              <td className="px-3 py-2">
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={comparingId === row.id}
+                    onClick={() => onOpen(row.id)}
+                  >
+                    {comparingId === row.id ? (
+                      <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                    ) : null}
+                    Use this sheet
+                  </Button>
+                  {row.status === 'DRAFT' ? (
+                    <Button
+                      size="sm"
+                      disabled={postingId === row.id}
+                      onClick={() => onPost(row.id)}
+                    >
+                      {postingId === row.id ? (
+                        <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+                      ) : null}
+                      Post
+                    </Button>
+                  ) : null}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
