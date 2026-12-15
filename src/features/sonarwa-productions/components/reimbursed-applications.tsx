@@ -65,22 +65,16 @@ export function SonarwaReimbursedApplications({
   }
 
   return (
-    <section className="space-y-4">
-      <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
-        <h2 className="text-base font-semibold text-slate-900">Reimbursed by SONARWA</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600">
-          Every application SONARWA has reimbursed. Finance records a new reimbursement
-          here, for batches that are waiting on SONARWA settlement.
-        </p>
-        <p className="mt-2 text-sm font-medium text-slate-800">
-          {desk ? `${desk.reimbursedCount} reimbursed application${desk.reimbursedCount === 1 ? '' : 's'}` : 'Loading…'}
-          {desk?.reimbursedTruncated ? ' · showing the first 2,000' : ''}
-        </p>
-      </div>
+    <div className="space-y-4">
+      <p className="text-sm text-slate-600">
+        {desk
+          ? `${desk.reimbursedCount} reimbursed application${desk.reimbursedCount === 1 ? '' : 's'}`
+          : 'Loading reimbursed applications…'}
+        {desk?.reimbursedTruncated ? '. Showing the first 2,000.' : ''}
+      </p>
 
       {canMark ? (
-        <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
-          <h3 className="text-sm font-semibold text-slate-900">Mark reimbursed by SONARWA</h3>
+        <div className="space-y-3">
           {awaiting.length === 0 ? (
             <p className="mt-2 text-sm text-slate-500">
               No batches are waiting on SONARWA reimbursement.
@@ -196,6 +190,6 @@ export function SonarwaReimbursedApplications({
           </div>
         )}
       </div>
-    </section>
+    </div>
   );
 }

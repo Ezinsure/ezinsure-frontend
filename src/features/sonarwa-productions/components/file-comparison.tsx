@@ -16,13 +16,6 @@ function rwf(value: number): string {
   return `${Math.round(value).toLocaleString('en-US')} RWF`;
 }
 
-function dayLabel(value: string | null): string {
-  if (!value) return '—';
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) return value;
-  return `${match[3]}/${match[2]}/${match[1]}`;
-}
-
 function percent(score: number): string {
   return `${Math.round(score * 100)}%`;
 }
@@ -52,10 +45,13 @@ function includes(query: string, parts: Array<string | null | undefined>): boole
 
 export function SonarwaFileComparisonPanel({
   data,
+  lockedGroup,
 }: {
   data: SonarwaFileComparison | null;
+  /** When set, this is one tab. The group cards and title card are not shown. */
+  lockedGroup?: 'fileOnly' | 'applicationsOnly';
 }) {
-  const [group, setGroup] = useState<Group>('matches');
+  const group = lockedGroup ?? 'matches';
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const needle = query.trim().toLowerCase();
@@ -88,153 +84,113 @@ export function SonarwaFileComparisonPanel({
   const safePage = Math.min(page, pageCount);
   const visible = rows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
-  function choose(next: Group) {
-    setGroup(next);
-    setPage(1);
-  }
-
   if (!data) {
     return (
-      <section className="rounded-xl border border-dashed border-slate-300 bg-white px-5 py-8">
-        <h2 className="text-base font-semibold text-slate-900">SONARWA file comparison</h2>
-        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
-          Use Import file to upload the commission file from SONARWA. The server reads it
-          and sorts every line into matches, lines that are only in the file, and
-          applications in the same production dates that the file does not cover.
-        </p>
-      </section>
+      <p className="py-8 text-sm text-slate-600">
+        Upload a SONARWA sheet, or open one from Uploaded sheets, to see this list.
+      </p>
     );
   }
 
-  const cards: Array<{
-    id: Group;
-    title: string;
-    count: number;
-    detail: string;
-    tone: string;
-  }> = [
-    {
-      id: 'matches',
-      title: 'Matches',
-      count: data.counts.matches,
-      detail: 'Same contract, client name at least 90%',
-      tone: 'border-emerald-200 bg-emerald-50',
-    },
-    {
-      id: 'fileOnly',
-      title: 'Only in the SONARWA file',
-      count: data.counts.fileOnly,
-      detail: 'Paid in the file, no matching application',
-      tone: 'border-amber-200 bg-amber-50',
-    },
-    {
-      id: 'applicationsOnly',
-      title: 'Only in Ezinsure',
-      count: data.counts.applicationsOnly,
-      detail: 'In the date range, missing from the file',
-      tone: 'border-sky-200 bg-sky-50',
-    },
-  ];
-
   return (
-    <section className="space-y-4">
-      <div className="rounded-xl border border-slate-200 bg-white px-5 py-4">
-        <h2 className="text-base font-semibold text-slate-900">SONARWA file comparison</h2>
-        <p className="mt-1 text-sm text-slate-700">{data.sourceFileName}</p>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600">{data.dateRange.summary}</p>
-        {data.dateRange.fileProdDateMin && data.dateRange.fileProdDateMax ? (
-          <p className="mt-1 text-xs text-slate-500">
-            Production dates in the file run from {dayLabel(data.dateRange.fileProdDateMin)} to{' '}
-            {dayLabel(data.dateRange.fileProdDateMax)}.
-          </p>
-        ) : null}
-        {data.truncated ? (
-          <p className="mt-2 text-xs font-medium text-amber-800">
-            Showing the first 2,000 rows in each group. The counts above include every row.
-          </p>
-        ) : null}
-        {data.warnings.length ? (
-          <ul className="mt-3 space-y-1 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950">
-            {data.warnings.slice(0, 6).map((warning) => (
-              <li key={warning}>{warning}</li>
-            ))}
-          </ul>
-        ) : null}
-      </div>
+    <div className="space-y-3">
+      <p className="text-sm text-slate-600">
+        {data.sourceFileName}
+        {data.dateRange.summary ? ` · ${data.dateRange.summary}` : ''}
+        {data.truncated ? ' · showing the first 2,000 rows' : ''}
+      </p>
+      {data.warnings.length ? (
+        <ul className="space-y-1 text-xs text-amber-950">
+          {data.warnings.slice(0, 4).map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      ) : null}
+      <GroupTable
+        rows={visible}
+        group={group}
+        query={query}
+        onQuery={(value) => {
+          setQuery(value);
+          setPage(1);
+        }}
+        pageCount={pageCount}
+        safePage={safePage}
+        total={rows.length}
+        onPage={setPage}
+      />
+    </div>
+  );
+}
 
-      <div className="grid gap-3 md:grid-cols-3">
-        {cards.map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            onClick={() => choose(card.id)}
-            className={`rounded-xl border px-4 py-3 text-left ${card.tone} ${
-              group === card.id ? 'ring-2 ring-slate-900' : ''
-            }`}
-          >
-            <p className="text-xs font-medium uppercase tracking-wide text-slate-600">{card.title}</p>
-            <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{card.count}</p>
-            <p className="mt-1 text-xs text-slate-600">{card.detail}</p>
-          </button>
-        ))}
+function GroupTable({
+  rows,
+  group,
+  query,
+  onQuery,
+  pageCount,
+  safePage,
+  total,
+  onPage,
+}: {
+  rows: Array<SonarwaFileMatchRow | SonarwaFileOnlyRow | SonarwaApplicationOnlyRow>;
+  group: Group;
+  query: string;
+  onQuery: (value: string) => void;
+  pageCount: number;
+  safePage: number;
+  total: number;
+  onPage: (page: number) => void;
+}) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <label className="text-sm">
+          <span className="sr-only">Search this list</span>
+          <input
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+            placeholder="Search contract, client, or vet"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 sm:w-72"
+          />
+        </label>
+        <p className="text-xs text-slate-500">
+          {total} row{total === 1 ? '' : 's'}
+          {total > PAGE_SIZE ? ` · page ${safePage} of ${pageCount}` : ''}
+        </p>
       </div>
-
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <label className="text-sm">
-            <span className="sr-only">Search this group</span>
-            <input
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setPage(1);
-              }}
-              placeholder="Search contract, client, or vet"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 sm:w-72"
-            />
-          </label>
-          <p className="text-xs text-slate-500">
-            {rows.length} row{rows.length === 1 ? '' : 's'}
-            {rows.length > PAGE_SIZE ? ` · page ${safePage} of ${pageCount}` : ''}
-          </p>
+      {rows.length === 0 ? (
+        <p className="px-4 py-8 text-sm text-slate-500">Nothing in this list for that search.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          {group === 'matches' ? <MatchTable rows={rows as SonarwaFileMatchRow[]} /> : null}
+          {group === 'fileOnly' ? <FileOnlyTable rows={rows as SonarwaFileOnlyRow[]} /> : null}
+          {group === 'applicationsOnly' ? (
+            <ApplicationTable rows={rows as SonarwaApplicationOnlyRow[]} />
+          ) : null}
         </div>
-        {visible.length === 0 ? (
-          <p className="px-4 py-8 text-sm text-slate-500">Nothing in this group for that search.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            {group === 'matches' ? (
-              <MatchTable rows={visible as SonarwaFileMatchRow[]} />
-            ) : null}
-            {group === 'fileOnly' ? (
-              <FileOnlyTable rows={visible as SonarwaFileOnlyRow[]} />
-            ) : null}
-            {group === 'applicationsOnly' ? (
-              <ApplicationTable rows={visible as SonarwaApplicationOnlyRow[]} />
-            ) : null}
-          </div>
-        )}
-        {pageCount > 1 ? (
-          <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-4 py-3">
-            <button
-              type="button"
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium disabled:opacity-40"
-              disabled={safePage <= 1}
-              onClick={() => setPage(safePage - 1)}
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium disabled:opacity-40"
-              disabled={safePage >= pageCount}
-              onClick={() => setPage(safePage + 1)}
-            >
-              Next
-            </button>
-          </div>
-        ) : null}
-      </div>
-    </section>
+      )}
+      {pageCount > 1 ? (
+        <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-4 py-3">
+          <button
+            type="button"
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+            disabled={safePage <= 1}
+            onClick={() => onPage(safePage - 1)}
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium disabled:opacity-40"
+            disabled={safePage >= pageCount}
+            onClick={() => onPage(safePage + 1)}
+          >
+            Next
+          </button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
