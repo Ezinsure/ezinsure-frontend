@@ -23,10 +23,10 @@ import {
 type ProductionsTab = 'reimbursed' | 'fileOnly' | 'oursOnly' | 'sheets';
 
 const TABS: Array<{ id: ProductionsTab; label: string }> = [
-  { id: 'reimbursed', label: 'Reimbursed applications' },
-  { id: 'fileOnly', label: 'In SONARWA, not on our side' },
-  { id: 'oursOnly', label: 'On our side, not in the uploaded sheet' },
-  { id: 'sheets', label: 'Uploaded sheets' },
+  { id: 'reimbursed', label: 'Paid by SONARWA' },
+  { id: 'fileOnly', label: 'SONARWA only' },
+  { id: 'oursOnly', label: 'Ezinsure only' },
+  { id: 'sheets', label: 'Upload history' },
 ];
 
 function money(value: number): string {

@@ -84,6 +84,7 @@ export function mapApplicationRow(raw: RawRecord): LivestockFinanceApplication {
     applicationNumber: String(raw.applicationNumber ?? ''),
     status: optionalString(raw.status),
     submittedAt: optionalString(raw.submittedAt),
+    commissionPaidAt: optionalString(raw.commissionPaidAt),
     vetId: optionalString(raw.vetId),
     vetName: optionalString(raw.vetName) ?? optionalString(raw.fullName),
     clientName: optionalString(raw.clientName) ?? optionalString(client.fullName),
