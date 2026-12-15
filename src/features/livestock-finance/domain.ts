@@ -41,6 +41,8 @@ export type LivestockFinanceApplication = {
   applicationNumber: string;
   status?: string;
   submittedAt?: string;
+  /** When finance marked this application paid. */
+  commissionPaidAt?: string;
   vetId?: string;
   vetName?: string;
   clientName?: string;
