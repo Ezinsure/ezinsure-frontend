@@ -87,7 +87,7 @@ export function SonarwaFileComparisonPanel({
   if (!data) {
     return (
       <p className="py-8 text-sm text-slate-600">
-        Upload a SONARWA sheet, or open one from Uploaded sheets, to see this list.
+        Upload a SONARWA sheet, or open one from Upload history, to see this list.
       </p>
     );
   }

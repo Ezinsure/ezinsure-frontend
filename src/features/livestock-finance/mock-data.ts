@@ -282,9 +282,19 @@ export const mockLivestockFinanceApi = {
         inRange(app.submittedAt, range) &&
         (app.status ?? '').toUpperCase() === 'PAYMENT_INITIATED'
       ) {
-        return { ...app, status: 'PAID' };
+        return { ...app, status: 'PAID', commissionPaidAt: new Date().toISOString() };
       }
       return app;
+    });
+  },
+
+  getPaidLivestockApplicationsByCycle(range: LivestockFinanceDateRange): LivestockFinanceApplication[] {
+    return mockApplications.filter((app) => {
+      const paid = app.commissionPaidAt?.slice(0, 10);
+      return (
+        (app.status ?? '').toUpperCase() === 'PAID' &&
+        Boolean(paid && paid >= range.startDate && paid <= range.endDate)
+      );
     });
   },
 
