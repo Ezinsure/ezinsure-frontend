@@ -12,6 +12,7 @@ import {
   PiggyBank,
   RefreshCw,
   Wallet,
+  Wheat,
 } from 'lucide-react';
 import { MainLayout } from '@/components/ui/main-layout';
 import { Button } from '@/components/ui/button';
@@ -26,6 +27,7 @@ import {
   PerformanceCompareCards,
   usePerformanceCompare,
 } from '@/features/performance-compare';
+import { isVeterinaryRole } from '@/shared/utils/role';
 import { useApiClient } from '@/utils/apiClient';
 
 const getFirstDayOfMonth = (): string => {
@@ -57,6 +59,8 @@ export function LivestockWorkspaceDashboard({
 }: LivestockWorkspaceDashboardProps) {
   const { apiFetch } = useApiClient();
   const { user } = useAuth();
+  const hideCompany =
+    hideCompanyCommission || isVeterinaryRole(String(user?.role ?? ''));
   const [startDate, setStartDate] = useState(getFirstDayOfMonth);
   const [endDate, setEndDate] = useState(getTodayDate);
   const [stats, setStats] = useState<LivestockDashboardStats | null>(null);
@@ -73,7 +77,7 @@ export function LivestockWorkspaceDashboard({
         endDate,
         scope,
         vetId: vetScoped ? user?._id : undefined,
-        hideCompanyCommission,
+        hideCompanyCommission: hideCompany,
       });
       setStats(result);
     } catch (err) {
@@ -82,7 +86,7 @@ export function LivestockWorkspaceDashboard({
     } finally {
       setIsLoading(false);
     }
-  }, [apiFetch, endDate, hideCompanyCommission, scope, startDate, user?._id, vetScoped]);
+  }, [apiFetch, endDate, hideCompany, scope, startDate, user?._id, vetScoped]);
 
   useEffect(() => {
     void load();
@@ -92,7 +96,7 @@ export function LivestockWorkspaceDashboard({
     audience: vetScoped ? 'vet' : 'admin',
     actorId: vetScoped ? user?._id : undefined,
     livestockScope: scope,
-    hideCompanyCommission,
+    hideCompanyCommission: hideCompany,
     enabled: !vetScoped || Boolean(user?._id),
   });
 
@@ -189,7 +193,7 @@ export function LivestockWorkspaceDashboard({
               caption="Veterinary / agent share"
               icon={DollarSign}
             />
-            {!hideCompanyCommission && (
+            {!hideCompany && (
               <StatCard
                 title="Company commissions"
                 value={formatRwfDisplay(stats?.totalCompanyCommissions ?? 0)}
@@ -203,13 +207,14 @@ export function LivestockWorkspaceDashboard({
             <div className="border-b border-slate-100 bg-[var(--main-blue,#1d4ed8)] px-6 py-4 text-white">
               <h2 className="text-lg font-semibold">Animals by type</h2>
               <p className="mt-1 text-sm text-blue-100">
-                Totals for cows, pigs, and chickens insured in the selected date range.
+                Totals for cows, pigs, chickens, and crops insured in the selected date range.
               </p>
             </div>
-            <div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 p-6 sm:grid-cols-2 lg:grid-cols-4">
               <AnimalTypeCard label="Cows" value={animals?.cows ?? 0} icon={Beef} />
               <AnimalTypeCard label="Pigs" value={animals?.pigs ?? 0} icon={PiggyBank} />
               <AnimalTypeCard label="Chickens" value={animals?.chickens ?? 0} icon={Bird} />
+              <AnimalTypeCard label="Crops" value={animals?.crops ?? 0} icon={Wheat} />
             </div>
           </section>
         </div>

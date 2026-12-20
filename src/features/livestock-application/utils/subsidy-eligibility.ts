@@ -22,7 +22,7 @@ function lineNeedsSectorSignature(
   speciesGroup: LivestockSpeciesGroup,
   line: InsuredLinePayload,
 ): boolean {
-  if (speciesGroup === 'POULTRY' || speciesGroup === 'PIG') {
+  if (speciesGroup === 'POULTRY' || speciesGroup === 'PIG' || speciesGroup === 'CROP') {
     return true;
   }
   const chip = line.animal?.chipNumber?.trim();
@@ -60,6 +60,17 @@ export function resolveSubsidyEligibility(
       required: true,
       reason:
         'Pigs are not on Tekana — a sector-signed nkunganire document is always required.',
+      animalsRequiringSector: totalAnimals || animalsRequiringSector,
+      totalAnimals,
+      linesMissingTekana: lines,
+    };
+  }
+
+  if (application.speciesGroup === 'CROP') {
+    return {
+      required: true,
+      reason:
+        'Crops are not on Tekana — a sector-signed nkunganire document is always required.',
       animalsRequiringSector: totalAnimals || animalsRequiringSector,
       totalAnimals,
       linesMissingTekana: lines,

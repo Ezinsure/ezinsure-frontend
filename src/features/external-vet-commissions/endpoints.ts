@@ -80,6 +80,13 @@ export const EXTERNAL_VET_COMMISSION_ENDPOINTS = {
   bulkReviewLines: (batchId: string): string =>
     `${BASE}/batches/${batchId}/lines/review`,
 
+  /**
+   * Set chip/contract verification on a line.
+   * Body: `{ status, note? }` where status is UNVERIFIED | VERIFIED_IN_SONARWA | NOT_FOUND | FRAUD_SUSPECT
+   */
+  setLineVerification: (batchId: string, lineId: string): string =>
+    `${BASE}/batches/${batchId}/lines/${lineId}/verification`,
+
   initiatePayment: (id: string): string =>
     `${BASE}/batches/${id}/initiatePayment`,
 
@@ -115,4 +122,10 @@ export const EXTERNAL_VET_COMMISSION_ENDPOINTS = {
   getOverview: (): string => `${BASE}/overview`,
 
   getPerformance: (): string => `${BASE}/performance`,
+
+  /**
+   * Check microchips against prior open/settled claims (1-year / expiry rule).
+   * Body: `{ microchips: string[], excludeBatchId?: string }`
+   */
+  checkMicrochipConflicts: (): string => `${BASE}/microchips/checkConflicts`,
 } as const;

@@ -169,6 +169,24 @@ export function useLivestockFinanceApi() {
     [apiFetch],
   );
 
+  const getPaidLivestockApplicationsByCycle = useCallback(
+    async (range: LivestockFinanceDateRange): Promise<LivestockFinanceApplication[]> => {
+      if (FINANCE_MOCK_ENABLED) {
+        return (await loadMock()).getPaidLivestockApplicationsByCycle(range);
+      }
+      const payload = await getJson(
+        apiFetch,
+        LIVESTOCK_FINANCE_ENDPOINTS.getPaidLivestockApplicationsByCycle(
+          range.startDate,
+          range.endDate,
+        ),
+        'Failed to load paid applications',
+      );
+      return unwrapRows(payload).map(mapApplicationRow);
+    },
+    [apiFetch],
+  );
+
   const getLivestockPaidBatchesByYear = useCallback(
     async (year: number): Promise<LivestockPaidHistoryMonthBlock[]> => {
       if (FINANCE_MOCK_ENABLED) {
@@ -191,12 +209,14 @@ export function useLivestockFinanceApi() {
       getApplicationsByVetFinance,
       initiateLivestockPayment,
       markLivestockAsPaid,
+      getPaidLivestockApplicationsByCycle,
       getLivestockPaidBatchesByYear,
     }),
     [
       getApplicationsByVetFinance,
       getLivestockFinanceVetStats,
       getLivestockPaidBatchesByYear,
+      getPaidLivestockApplicationsByCycle,
       getVetsCommissionBreakdown,
       initiateLivestockPayment,
       markLivestockAsPaid,

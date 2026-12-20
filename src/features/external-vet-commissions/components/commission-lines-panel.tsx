@@ -30,6 +30,7 @@ import {
   EXTERNAL_VET_LINES_WORKSPACE_STATUSES,
   EXTERNAL_VET_STATUS_LABELS,
   canFinanceRejectBatchStatus,
+  canViewCompanyCommission,
   formatRwf,
   summarizeCommissionLines,
   type ExportLineIncludeFilter,
@@ -372,6 +373,7 @@ export function CommissionLinesPanel({
     () => reviewStageForViewRole(viewRole),
     [viewRole],
   );
+  const showCompanyCommission = canViewCompanyCommission(viewRole);
 
   const [statusFilter, setStatusFilter] = useState<
     ExternalVetLinesWorkspaceStatus | 'ALL'
@@ -572,11 +574,6 @@ export function CommissionLinesPanel({
     selectedLines.length > 0 &&
     [...selectedStatuses].every((s) => s === 'PAID');
 
-  const canMarkReimbursed =
-    canMutate &&
-    selectedLines.length > 0 &&
-    [...selectedStatuses].every((s) => s === 'AWAITING_SONARWA_REIMBURSEMENT');
-
   const exportRows = selectedLines.length > 0 ? selectedLines : filteredLines;
 
   const allFilteredIds = useMemo(
@@ -772,40 +769,6 @@ export function CommissionLinesPanel({
     }
   }
 
-  async function confirmMarkReimbursed() {
-    const { batchIds } = reclaimScope;
-    if (!batchIds.length) return;
-    if (!reimbursementReference.trim()) {
-      showToast('SONARWA transaction ID is required', 'error');
-      return;
-    }
-
-    setActionBusy(true);
-    try {
-      await api.markReimbursedBySonarwa({
-        batchIds,
-        reimbursedAt: reimbursedAt || undefined,
-        reimbursementReference: reimbursementReference.trim(),
-      });
-      showToast(
-        `Marked ${batchIds.length} batch${batchIds.length === 1 ? '' : 'es'} reimbursed by SONARWA`,
-        'success',
-      );
-      setConfirmMode(null);
-      setReimbursementReference('');
-      await reload();
-    } catch (err) {
-      showToast(
-        err instanceof Error
-          ? err.message
-          : 'Failed to mark reimbursed by SONARWA',
-        'error',
-      );
-    } finally {
-      setActionBusy(false);
-    }
-  }
-
   function openRejectForLine(line: ExternalVetCommissionLineListItem) {
     if (!canMutate || !canFinanceRejectBatchStatus(line.batchStatus)) return;
     const batchLines = linesByBatchId.get(line.batchId) ?? [line];
@@ -940,7 +903,7 @@ export function CommissionLinesPanel({
             </div>
             <p className="mt-1 max-w-2xl text-sm text-slate-500">
               {canMutate
-                ? 'Review Ready / Initiated lines, reject incomplete requests with a documented reason, then prepare SONARWA reclaim after payment and mark reimbursed once settled.'
+                ? 'Review Ready / Initiated lines, reject incomplete requests with a documented reason, then prepare SONARWA reclaim after payment. Record SONARWA reimbursement on SONARWA productions.'
                 : 'Browse and export commission lines for verification. Select one or more vets to export only their lines. Double-click a row or use View for full details.'}
             </p>
           </div>
@@ -1197,18 +1160,6 @@ export function CommissionLinesPanel({
                   <FileSpreadsheet className="mr-2 h-4 w-4" />
                   Prepare SONARWA reclaim
                 </Button>
-                <Button
-                  disabled={!canMarkReimbursed || actionBusy}
-                  onClick={() => setConfirmMode('mark_reimbursed')}
-                  title={
-                    canMarkReimbursed
-                      ? undefined
-                      : 'Select only Awaiting SONARWA reimbursement lines'
-                  }
-                >
-                  <CheckCircle2 className="mr-2 h-4 w-4" />
-                  Mark reimbursed by SONARWA
-                </Button>
               </>
             ) : null}
           </div>
@@ -1218,9 +1169,7 @@ export function CommissionLinesPanel({
             ? `Export will start from ${selectedSummary.lineCount} selected line${selectedSummary.lineCount === 1 ? '' : 's'}; you can still filter by approved / rejected / pending.`
             : 'Choose which line statuses to include before exporting Excel or PDF. Tick vet groups or rows to narrow the set first.'}
         </p>
-        {canMutate &&
-        (canPrepareReclaim || canMarkReimbursed) &&
-        reclaimScope.addedCount > 0 ? (
+        {canMutate && canPrepareReclaim && reclaimScope.addedCount > 0 ? (
           <p className="mt-1 text-xs font-medium text-amber-800">
             SONARWA reclaim and reimbursement apply to whole batches:{' '}
             {reclaimScope.addedCount} more line
@@ -1305,9 +1254,11 @@ export function CommissionLinesPanel({
                     <span className="font-medium text-slate-800">
                       Vet {formatRwf(group.totalVetCommission)}
                     </span>
-                    <span className="font-medium text-slate-800">
-                      Co. {formatRwf(group.totalCompanyCommission)}
-                    </span>
+                    {showCompanyCommission ? (
+                      <span className="font-medium text-slate-800">
+                        Co. {formatRwf(group.totalCompanyCommission)}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
 
@@ -1437,11 +1388,7 @@ export function CommissionLinesPanel({
               if (!actionBusy) setConfirmMode(null);
             }}
             onConfirm={() => {
-              if (confirmMode === 'prepare_reclaim') {
-                void confirmPrepareReclaim();
-              } else {
-                void confirmMarkReimbursed();
-              }
+              void confirmPrepareReclaim();
             }}
           />
           <FinanceRejectDialog

@@ -1,11 +1,16 @@
 'use client';
 
-import { Suspense, useMemo } from 'react';
+import { Suspense, useMemo, useState } from 'react';
+import { DataExportActions } from '@/components/ui/data-export-actions';
+import { useToast } from '@/components/ui/toast';
 import { DEFAULT_PAGE_SIZE } from '../domain';
+import type { LedgerSource, LedgerStage } from '../domain';
+import { useFinanceLedgerApi } from '../api/use-finance-ledger-api';
 import { useUrlState } from '../hooks/use-url-state';
 import { resolvePeriodPreset } from '../period/presets';
 import { PageHeader } from '../ui/page-header';
 import { Pagination } from '../ui/pagination';
+import { exportLedgerToExcel, exportLedgerToPdf } from './ledger-export';
 import { LedgerFilters } from './ledger-filters';
 import { LedgerTable } from './ledger-table';
 import { LineDetailDrawer } from './line-detail-drawer';
@@ -30,6 +35,9 @@ const defaults = (() => {
 
 function LedgerBody() {
   const { values, setValues, reset } = useUrlState(defaults);
+  const api = useFinanceLedgerApi();
+  const { showToast, ToastContainer } = useToast();
+  const [exporting, setExporting] = useState(false);
   const query = useMemo(
     () => ({
       page: values.page,
@@ -46,11 +54,48 @@ function LedgerBody() {
   );
   const { data, loading, fetching, error, reload } = useLedgerLines(query);
 
+  async function exportLines(kind: 'excel' | 'pdf') {
+    setExporting(true);
+    try {
+      const exported = await api.listLines({
+        module: 'livestock',
+        exportAll: true,
+        sort: values.sort,
+        search: values.search || undefined,
+        stage: values.stage.length ? (values.stage as LedgerStage[]) : undefined,
+        source: (values.source || undefined) as LedgerSource | undefined,
+        hasOpenMismatch: values.mismatch === 'open' ? true : undefined,
+        period: { from: values.from, to: values.to, by: 'submittedAt' },
+      });
+      const rows = exported.data ?? [];
+      if (!rows.length) {
+        showToast('No ledger lines to export for the current filters.', 'info');
+        return;
+      }
+      const input = { rows, from: values.from, to: values.to };
+      if (kind === 'excel') await exportLedgerToExcel(input);
+      else await exportLedgerToPdf(input);
+      showToast(kind === 'excel' ? 'Ledger exported to Excel.' : 'Ledger exported to PDF.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Export failed.', 'error');
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
+      <ToastContainer />
       <PageHeader
         title="Ledger"
-        description="Every commission line from submission to reimbursement. Click a row to see its full timeline."
+        description="Every commission line from submission to reimbursement. Rejected lines are hidden and left out of exports. Click a row to see its full timeline."
+        actions={
+          <DataExportActions
+            onExportExcel={() => exportLines('excel')}
+            onExportPdf={() => exportLines('pdf')}
+            disabled={loading || exporting}
+          />
+        }
       />
 
       <LedgerFilters

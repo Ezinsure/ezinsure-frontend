@@ -20,7 +20,10 @@ import { useApiClient } from '@/utils/apiClient';
 import { useFinanceApi } from '@/components/ui/finance/finance-api';
 import type { FinanceAgentTotals } from '@/components/ui/finance/finance-domain';
 import { useLivestockFinanceApi } from '@/features/livestock-finance/api';
-import type { LivestockFinanceVetTotals } from '@/features/livestock-finance/domain';
+import type {
+  LivestockFinanceApplication,
+  LivestockFinanceVetTotals,
+} from '@/features/livestock-finance/domain';
 import {
   adjacentYear,
   findCurrentBiWeeklyCycle,
@@ -38,6 +41,20 @@ import {
 
 function formatCurrency(value: number) {
   return `${value.toLocaleString()} RWF`;
+}
+
+function formatPaidAt(value?: string) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString(undefined, {
+    timeZone: 'Africa/Johannesburg',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
 
 function toCsv(rows: string[][]) {
@@ -130,6 +147,7 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
     getVetsCommissionBreakdown,
     initiateLivestockPayment,
     markLivestockAsPaid,
+    getPaidLivestockApplicationsByCycle,
   } = useLivestockFinanceApi();
 
   const isMotor = module === 'motor';
@@ -160,6 +178,8 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
   const [isInitiating, setIsInitiating] = useState(false);
   const [isMarkingPaid, setIsMarkingPaid] = useState(false);
   const [producers, setProducers] = useState<ProducerRow[]>([]);
+  const [paidApplications, setPaidApplications] = useState<LivestockFinanceApplication[]>([]);
+  const [isPaidListLoading, setIsPaidListLoading] = useState(false);
   const [detailStatus, setDetailStatus] = useState<PaymentCycleStatus>('open');
   const [detailStats, setDetailStats] = useState({
     totalCommission: 0,
@@ -176,12 +196,41 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
     return generateBiWeeklyCyclesForYear(year).find((c) => c.id === selectedId) ?? null;
   }, [cycles, selectedId, year]);
 
+  // Primitive date deps — do not depend on `selectedCycle` / `range` object identity.
+  // loadCycleDetail patches `cycles`, which would otherwise recreate `range` and loop.
+  const rangeStartDate = selectedCycle?.startDate ?? null;
+  const rangeEndDate = selectedCycle?.endDate ?? null;
+
   const range = useMemo(
     () =>
-      selectedCycle
-        ? { startDate: selectedCycle.startDate, endDate: selectedCycle.endDate }
+      rangeStartDate && rangeEndDate
+        ? { startDate: rangeStartDate, endDate: rangeEndDate }
         : null,
-    [selectedCycle],
+    [rangeEndDate, rangeStartDate],
+  );
+
+  const patchSelectedCycleSummary = useCallback(
+    (patch: {
+      status: PaymentCycleStatus;
+      totalCommission: number;
+      totalApplications: number;
+      producerCount: number;
+    }) => {
+      setCycles((prev) => {
+        const existing = prev.find((c) => c.id === selectedId);
+        if (
+          existing &&
+          existing.status === patch.status &&
+          existing.totalCommission === patch.totalCommission &&
+          existing.totalApplications === patch.totalApplications &&
+          existing.producerCount === patch.producerCount
+        ) {
+          return prev;
+        }
+        return prev.map((c) => (c.id === selectedId ? { ...c, ...patch } : c));
+      });
+    },
+    [selectedId],
   );
 
   const loadCatalogue = useCallback(async () => {
@@ -204,15 +253,16 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
   }, [loadCatalogue]);
 
   const loadCycleDetail = useCallback(async () => {
-    if (!range || !selectedId) return;
+    if (!rangeStartDate || !rangeEndDate || !selectedId) return;
+    const detailRange = { startDate: rangeStartDate, endDate: rangeEndDate };
     setIsDetailLoading(true);
     try {
       if (isMotor) {
         const [readyStats, initiatedStats, paidStats, readyRows] = await Promise.all([
-          getFinanceAgentStats(range, 'READY_TO_BE_PAID'),
-          getFinanceAgentStats(range, 'PAYMENT_INITIATED'),
-          getFinanceAgentStats(range, 'PAID'),
-          getAgentsCommissionBreakdown(range, 'READY_TO_BE_PAID'),
+          getFinanceAgentStats(detailRange, 'READY_TO_BE_PAID'),
+          getFinanceAgentStats(detailRange, 'PAYMENT_INITIATED'),
+          getFinanceAgentStats(detailRange, 'PAID'),
+          getAgentsCommissionBreakdown(detailRange, 'READY_TO_BE_PAID'),
         ]);
         const readyCount = Number(readyStats.totalApplications ?? 0);
         const initiatedCount = Number(initiatedStats.totalApplications ?? 0);
@@ -237,19 +287,18 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
           paidCount,
         });
         setProducers(mapMotorRows(readyRows));
-        setCycles((prev) =>
-          prev.map((c) =>
-            c.id === selectedId
-              ? { ...c, status, totalCommission, totalApplications, producerCount }
-              : c,
-          ),
-        );
+        patchSelectedCycleSummary({
+          status,
+          totalCommission,
+          totalApplications,
+          producerCount,
+        });
       } else {
         const [readyStats, initiatedStats, paidStats, readyRows] = await Promise.all([
-          getLivestockFinanceVetStats(range, 'READY_TO_BE_PAID'),
-          getLivestockFinanceVetStats(range, 'PAYMENT_INITIATED'),
-          getLivestockFinanceVetStats(range, 'PAID'),
-          getVetsCommissionBreakdown(range, 'READY_TO_BE_PAID'),
+          getLivestockFinanceVetStats(detailRange, 'READY_TO_BE_PAID'),
+          getLivestockFinanceVetStats(detailRange, 'PAYMENT_INITIATED'),
+          getLivestockFinanceVetStats(detailRange, 'PAID'),
+          getVetsCommissionBreakdown(detailRange, 'READY_TO_BE_PAID'),
         ]);
         const readyCount = Number(readyStats.totalApplications ?? 0);
         const initiatedCount = Number(initiatedStats.totalApplications ?? 0);
@@ -274,13 +323,12 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
           paidCount,
         });
         setProducers(mapLivestockRows(readyRows));
-        setCycles((prev) =>
-          prev.map((c) =>
-            c.id === selectedId
-              ? { ...c, status, totalCommission, totalApplications, producerCount }
-              : c,
-          ),
-        );
+        patchSelectedCycleSummary({
+          status,
+          totalCommission,
+          totalApplications,
+          producerCount,
+        });
       }
     } catch {
       setProducers([]);
@@ -303,7 +351,9 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
     getLivestockFinanceVetStats,
     getVetsCommissionBreakdown,
     isMotor,
-    range,
+    patchSelectedCycleSummary,
+    rangeEndDate,
+    rangeStartDate,
     selectedId,
     showToast,
   ]);
@@ -311,6 +361,30 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
   useEffect(() => {
     void loadCycleDetail();
   }, [loadCycleDetail]);
+
+  const loadPaidApplications = useCallback(async () => {
+    if (isMotor || !rangeStartDate || !rangeEndDate) {
+      setPaidApplications([]);
+      return;
+    }
+    setIsPaidListLoading(true);
+    try {
+      const rows = await getPaidLivestockApplicationsByCycle({
+        startDate: rangeStartDate,
+        endDate: rangeEndDate,
+      });
+      setPaidApplications(rows);
+    } catch {
+      setPaidApplications([]);
+      showToast('Could not load applications paid in this cycle.', 'error');
+    } finally {
+      setIsPaidListLoading(false);
+    }
+  }, [getPaidLivestockApplicationsByCycle, isMotor, rangeEndDate, rangeStartDate, showToast]);
+
+  useEffect(() => {
+    void loadPaidApplications();
+  }, [loadPaidApplications]);
 
   const initiatePayment = async () => {
     if (!range) return;
@@ -348,6 +422,7 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
       }
       showToast('Cycle marked as paid.', 'success');
       await loadCycleDetail();
+      if (!isMotor) await loadPaidApplications();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to mark as paid.';
       showToast(message, 'error');
@@ -689,6 +764,58 @@ export default function PaymentCyclesWorkspace({ module }: PaymentCyclesWorkspac
                 )}
               </div>
             </div>
+
+            {!isMotor ? (
+              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+                <div className="border-b border-slate-100 px-4 py-3">
+                  <p className="text-sm font-semibold text-slate-900">Paid in this cycle</p>
+                  <p className="text-xs text-slate-500">
+                    Applications finance marked paid between {rangeStartDate} and {rangeEndDate}.
+                  </p>
+                </div>
+                <div className="overflow-x-auto">
+                  {isPaidListLoading ? (
+                    <div className="flex items-center justify-center gap-2 py-12 text-slate-500">
+                      <Loader2 className="h-5 w-5 animate-spin" />
+                      Loading paid applications…
+                    </div>
+                  ) : paidApplications.length === 0 ? (
+                    <p className="px-4 py-12 text-center text-sm text-slate-500">
+                      No applications were marked paid during this cycle.
+                    </p>
+                  ) : (
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Application</th>
+                          <th className="px-4 py-3 font-medium">Client</th>
+                          <th className="px-4 py-3 font-medium">Veterinarian</th>
+                          <th className="px-4 py-3 font-medium">Marked paid</th>
+                          <th className="px-4 py-3 font-medium text-right">Vet commission</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {paidApplications.map((app) => (
+                          <tr key={app._id} className="hover:bg-slate-50/80">
+                            <td className="px-4 py-3 font-medium text-slate-900">
+                              {app.applicationNumber || '—'}
+                            </td>
+                            <td className="px-4 py-3 text-slate-700">{app.clientName || '—'}</td>
+                            <td className="px-4 py-3 text-slate-700">{app.vetName || '—'}</td>
+                            <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                              {formatPaidAt(app.commissionPaidAt)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums font-medium text-slate-900">
+                              {formatCurrency(app.veterinaryCommission ?? 0)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            ) : null}
           </section>
         </div>
       </div>

@@ -5,6 +5,7 @@ export type FormProfileId =
   | 'SINGLE_OWNER_CATTLE'
   | 'SINGLE_OWNER_PIG'
   | 'SINGLE_OWNER_POULTRY'
+  | 'SINGLE_OWNER_CROP'
   | 'MULTI_OWNER'
   | 'MULTI_OWNER_POULTRY';
 
@@ -102,6 +103,18 @@ export function resolveFormProfile(intake: ApplicationIntakeSelection): FormProf
     };
   }
 
+  if (intake.speciesGroup === 'CROP') {
+    return {
+      id: 'SINGLE_OWNER_CROP',
+      title: 'Crop application (single owner)',
+      description: 'Crop plots under one owner. Premium uses the same 5.5% rate as cattle.',
+      stepIds: [...SINGLE_OWNER_HEAD, ...BASE_TAIL],
+      lineTableVariant: 'INDIVIDUAL',
+      showOwnerColumns: false,
+      lockedAnimalType,
+    };
+  }
+
   return {
     id: 'SINGLE_OWNER_CATTLE',
     title: 'Cattle application (single owner)',
@@ -118,6 +131,7 @@ export function speciesGroupLabel(group: LivestockSpeciesGroup): string {
     CATTLE: 'Inka (Cattle)',
     POULTRY: 'Inkoko (Poultry)',
     PIG: 'Ingurube (Pig)',
+    CROP: 'Ibihingwa (Crops)',
   };
   return map[group];
 }
@@ -128,6 +142,7 @@ export function speciesGroupToAnimalType(group: LivestockSpeciesGroup): string {
     CATTLE: 'Inka',
     POULTRY: 'Inkoko',
     PIG: 'Ingurube',
+    CROP: 'Ibihingwa',
   };
   return map[group];
 }
