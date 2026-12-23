@@ -9,4 +9,5 @@ export const rwandaBanks: readonly string[] = [
   'Zigama',
   'Unguka bank',
   'VisionFund Rwanda',
+  'Umwalimu Sacco'
 ];
