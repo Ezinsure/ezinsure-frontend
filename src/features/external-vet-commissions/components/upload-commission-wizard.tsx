@@ -533,6 +533,38 @@ export function UploadCommissionWizard({
     [lines],
   );
 
+  const previewEntries = useMemo(() => {
+    const entries = lines.map((line, rowIndex) => ({ line, rowIndex }));
+    const isProblem = (rowIndex: number) => {
+      if (chipIssueReport.issueRowIndexes.has(rowIndex)) return true;
+      const chip = normalizeMicrochip(lines[rowIndex]?.microchipNumber);
+      return Boolean(chip && historyConflictByChip.has(chip));
+    };
+    if (!chipIssueReport.hasBlockingIssues && !hasHistoryConflicts) {
+      return entries.slice(0, 20);
+    }
+    // Prefer showing every problem row when chips block submit.
+    const issueRows = entries.filter((entry) => isProblem(entry.rowIndex));
+    const extras = entries
+      .filter((entry) => !isProblem(entry.rowIndex))
+      .slice(0, Math.max(0, 20 - issueRows.length));
+    return [...issueRows, ...extras];
+  }, [
+    lines,
+    chipIssueReport,
+    hasHistoryConflicts,
+    historyConflictByChip,
+  ]);
+  const chipIssueByRow = useMemo(() => {
+    const map = new Map<number, typeof chipIssueReport.issues>();
+    for (const issue of chipIssueReport.issues) {
+      const list = map.get(issue.rowIndex) ?? [];
+      list.push(issue);
+      map.set(issue.rowIndex, list);
+    }
+    return map;
+  }, [chipIssueReport.issues]);
+
   if (!open) return null;
 
   async function handleDownloadTemplate(language: ClaimFormLanguage) {
@@ -800,41 +832,10 @@ export function UploadCommissionWizard({
           ? 'Confirm & save'
           : 'Confirm & submit';
 
-  const previewEntries = useMemo(() => {
-    const entries = lines.map((line, rowIndex) => ({ line, rowIndex }));
-    const isProblem = (rowIndex: number) => {
-      if (chipIssueReport.issueRowIndexes.has(rowIndex)) return true;
-      const chip = normalizeMicrochip(lines[rowIndex]?.microchipNumber);
-      return Boolean(chip && historyConflictByChip.has(chip));
-    };
-    if (!chipIssueReport.hasBlockingIssues && !hasHistoryConflicts) {
-      return entries.slice(0, 20);
-    }
-    // Prefer showing every problem row when chips block submit.
-    const issueRows = entries.filter((entry) => isProblem(entry.rowIndex));
-    const extras = entries
-      .filter((entry) => !isProblem(entry.rowIndex))
-      .slice(0, Math.max(0, 20 - issueRows.length));
-    return [...issueRows, ...extras];
-  }, [
-    lines,
-    chipIssueReport,
-    hasHistoryConflicts,
-    historyConflictByChip,
-  ]);
   const canKeepExistingSheet = isEdit && lines.length > 0 && !file;
   const previewColumns = commissionLineColumnsForAudience(
     isSelfService ? 'self_service' : 'admin',
   );
-  const chipIssueByRow = useMemo(() => {
-    const map = new Map<number, typeof chipIssueReport.issues>();
-    for (const issue of chipIssueReport.issues) {
-      const list = map.get(issue.rowIndex) ?? [];
-      list.push(issue);
-      map.set(issue.rowIndex, list);
-    }
-    return map;
-  }, [chipIssueReport.issues]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
