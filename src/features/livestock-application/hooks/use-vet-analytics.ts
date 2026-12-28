@@ -15,6 +15,10 @@ export interface VetPerformanceRow {
   vetId?: string;
   vetName: string;
   veterinaryType?: string;
+  email?: string;
+  phoneNumber?: string;
+  district?: string;
+  province?: string;
   totalApplications: number;
   totalInsuranceAmount: number;
   totalCommission: number;
@@ -36,6 +40,10 @@ function mapRow(row: VetPerformanceSummaryRow): VetPerformanceRow {
     vetId: row.vetId,
     vetName: row.vetName,
     veterinaryType: row.veterinaryType,
+    email: row.email,
+    phoneNumber: row.phoneNumber,
+    district: row.district,
+    province: row.province,
     totalApplications: row.totalApplications,
     totalInsuranceAmount: row.totalInsuranceAmount,
     totalCommission: row.totalCommission,

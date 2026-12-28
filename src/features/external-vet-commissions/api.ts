@@ -30,6 +30,8 @@ import {
   type BulkReviewLinesInput,
   type ReviewLineInput,
 } from './line-review';
+import type { SetLineVerificationInput } from './line-verification';
+import type { LineVerificationStatus } from './domain';
 import {
   linesFromBatch,
   mapBatch,
@@ -40,6 +42,16 @@ import {
   normalizeList,
 } from './mappers';
 import { batchCreatedInDateRange } from './export/batch-list-export';
+import { assertNoBlockingChipIssues } from './batch-chip-validation';
+import {
+  findHistoryChipConflicts,
+  historyConflictsSummaryMessage,
+  type CheckMicrochipConflictsInput,
+  type CheckMicrochipConflictsResult,
+  type MicrochipHistoryConflict,
+  type PriorChipClaimLine,
+} from './chip-history-conflicts';
+import { normalizeMicrochip } from './normalize-microchip';
 
 /**
  * Wire format for line-review PUT bodies.
@@ -290,6 +302,10 @@ function resetLinesForResubmit(
       ...line,
       lineStatus: 'PENDING_REVIEW' as const,
       reviewEvents: [],
+      verificationStatus: 'UNVERIFIED' as const,
+      verifiedAt: undefined,
+      verifiedByName: undefined,
+      verificationNote: undefined,
     })),
   };
 }
@@ -452,6 +468,115 @@ export function useExternalVetCommissionsApi() {
     [apiFetch],
   );
 
+  const checkMicrochipConflicts = useCallback(
+    async (
+      input: CheckMicrochipConflictsInput,
+    ): Promise<CheckMicrochipConflictsResult> => {
+      const microchips = input.microchips
+        .map((chip) => String(chip ?? '').trim())
+        .filter(Boolean);
+      if (!microchips.length) return { conflicts: [] };
+
+      const response = await apiFetch(
+        EXTERNAL_VET_COMMISSION_ENDPOINTS.checkMicrochipConflicts(),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            microchips,
+            ...(input.excludeBatchId
+              ? { excludeBatchId: input.excludeBatchId }
+              : {}),
+          }),
+        },
+      );
+
+      if (response.ok) {
+        const data = unwrapData<unknown>(await readJson(response));
+        const row = asRecord(data);
+        const rawConflicts = Array.isArray(row.conflicts)
+          ? row.conflicts
+          : Array.isArray(data)
+            ? data
+            : [];
+        const conflicts: MicrochipHistoryConflict[] = rawConflicts.map(
+          (item) => {
+            const c = asRecord(item);
+            const microchip = String(c.microchip ?? c.microchipNumber ?? '');
+            return {
+              microchip,
+              microchipNormalized:
+                String(c.microchipNormalized ?? '') ||
+                normalizeMicrochip(microchip),
+              reason: 'ACTIVE_POLICY_CONFLICT',
+              conflictingBatchId: String(
+                c.conflictingBatchId ?? c.batchId ?? '',
+              ),
+              conflictingBatchNumber:
+                typeof c.conflictingBatchNumber === 'string'
+                  ? c.conflictingBatchNumber
+                  : typeof c.batchNumber === 'string'
+                    ? c.batchNumber
+                    : undefined,
+              conflictingLineId: String(
+                c.conflictingLineId ?? c.lineId ?? c.id ?? '',
+              ),
+              insuranceStartAt:
+                typeof c.insuranceStartAt === 'string'
+                  ? c.insuranceStartAt
+                  : undefined,
+              insuranceEndAt:
+                typeof c.insuranceEndAt === 'string'
+                  ? c.insuranceEndAt
+                  : undefined,
+              message: String(
+                c.message ??
+                  `Microchip / tag "${normalizeMicrochip(microchip)}" conflicts with a prior claim inside the 1-year term.`,
+              ),
+            };
+          },
+        );
+        return { conflicts };
+      }
+
+      if (response.status !== 404) {
+        throw new Error(
+          await errorMessage(response, 'Failed to check microchip history'),
+        );
+      }
+
+      // Local fallback while the dedicated endpoint rolls out.
+      const summaries = await listBatches('ALL');
+      const priorLines: PriorChipClaimLine[] = [];
+      for (const summary of summaries) {
+        if (input.excludeBatchId && summary.id === input.excludeBatchId) {
+          continue;
+        }
+        const batch = await getBatch(summary.id);
+        if (!batch) continue;
+        for (const line of batch.lines) {
+          priorLines.push({
+            id: line.id,
+            microchipNumber: line.microchipNumber,
+            effecDate: line.effecDate,
+            expiryDate: line.expiryDate,
+            lineStatus: line.lineStatus,
+            batchId: batch.id,
+            batchNumber: batch.batchNumber,
+            batchStatus: batch.status,
+          });
+        }
+      }
+
+      return {
+        conflicts: findHistoryChipConflicts(microchips, priorLines, {
+          excludeBatchId: input.excludeBatchId,
+        }),
+      };
+    },
+    [apiFetch, getBatch, listBatches],
+  );
+
   const createBatch = useCallback(
     async (
       input: CreateCommissionBatchInput,
@@ -462,6 +587,13 @@ export function useExternalVetCommissionsApi() {
       }
       if (!input.sourceFile) {
         throw new Error('The original request form file is required');
+      }
+      assertNoBlockingChipIssues(input.lines);
+      const history = await checkMicrochipConflicts({
+        microchips: input.lines.map((line) => line.microchipNumber),
+      });
+      if (history.conflicts.length) {
+        throw new Error(historyConflictsSummaryMessage(history.conflicts));
       }
 
       // Do not set Content-Type — the browser sets multipart boundary.
@@ -477,7 +609,7 @@ export function useExternalVetCommissionsApi() {
       }
       return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch],
+    [apiFetch, checkMicrochipConflicts],
   );
 
   const updateBatch = useCallback(
@@ -487,6 +619,16 @@ export function useExternalVetCommissionsApi() {
     ): Promise<ExternalVetCommissionBatch> => {
       if (!String(input.batchId).trim()) {
         throw new Error('batchId is required');
+      }
+      if (input.lines?.length) {
+        assertNoBlockingChipIssues(input.lines);
+        const history = await checkMicrochipConflicts({
+          microchips: input.lines.map((line) => line.microchipNumber),
+          excludeBatchId: input.batchId,
+        });
+        if (history.conflicts.length) {
+          throw new Error(historyConflictsSummaryMessage(history.conflicts));
+        }
       }
       const formData = buildUpdateBatchFormData(input);
       const response = await apiFetch(
@@ -549,6 +691,7 @@ export function useExternalVetCommissionsApi() {
             id: `local-line-${index + 1}`,
             lineStatus: 'PENDING_REVIEW' as const,
             reviewEvents: [],
+            verificationStatus: 'UNVERIFIED' as const,
           })),
         };
       }
@@ -560,7 +703,7 @@ export function useExternalVetCommissionsApi() {
         companyCommissionPercent: nextPercent,
       };
     },
-    [apiFetch, getBatch],
+    [apiFetch, checkMicrochipConflicts, getBatch],
   );
 
   const withdrawBatch = useCallback(
@@ -657,6 +800,20 @@ export function useExternalVetCommissionsApi() {
       id: string,
       currentBatch?: ExternalVetCommissionBatch | null,
     ): Promise<ExternalVetCommissionBatch> => {
+      const guardLines = async (batch: ExternalVetCommissionBatch) => {
+        assertNoBlockingChipIssues(batch.lines);
+        const history = await checkMicrochipConflicts({
+          microchips: batch.lines.map((line) => line.microchipNumber),
+          excludeBatchId: batch.id,
+        });
+        if (history.conflicts.length) {
+          throw new Error(historyConflictsSummaryMessage(history.conflicts));
+        }
+      };
+
+      if (currentBatch?.id === id && currentBatch.lines?.length) {
+        await guardLines(currentBatch);
+      }
       const response = await apiFetch(
         EXTERNAL_VET_COMMISSION_ENDPOINTS.submitBatch(id),
         { method: 'PUT' },
@@ -673,11 +830,12 @@ export function useExternalVetCommissionsApi() {
       if (batch.status !== 'DRAFT' && batch.status !== 'REJECTED') {
         throw new Error('Only draft or rejected requests can be submitted');
       }
+      await guardLines(batch);
       const reset =
         batch.status === 'REJECTED' ? resetLinesForResubmit(batch) : batch;
       return { ...reset, status: 'PENDING_SONARWA_REVIEW' };
     },
-    [apiFetch, getBatch],
+    [apiFetch, checkMicrochipConflicts, getBatch],
   );
 
   const sendToAdminReview = useCallback(
@@ -778,6 +936,69 @@ export function useExternalVetCommissionsApi() {
         actorRole: input.actorRole,
       });
       return applyReviewToBatchLines(batch, [input.lineId], event);
+    },
+    [apiFetch, getBatch],
+  );
+
+  const setLineVerification = useCallback(
+    async (
+      input: SetLineVerificationInput & {
+        actorName?: string;
+        currentBatch?: ExternalVetCommissionBatch | null;
+      },
+    ): Promise<ExternalVetCommissionBatch> => {
+      const status = input.status as LineVerificationStatus;
+      const response = await apiFetch(
+        EXTERNAL_VET_COMMISSION_ENDPOINTS.setLineVerification(
+          input.batchId,
+          input.lineId,
+        ),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status,
+            note: input.note?.trim() || undefined,
+          }),
+        },
+      );
+
+      if (response.ok) {
+        return mapBatch(unwrapData<unknown>(await readJson(response)));
+      }
+      if (response.status !== 404) {
+        throw new Error(
+          await errorMessage(response, 'Failed to update line verification'),
+        );
+      }
+
+      let batch = input.currentBatch ?? null;
+      if (!batch || batch.id !== input.batchId) {
+        batch = await getBatch(input.batchId);
+      }
+      if (!batch) throw new Error('Batch not found');
+
+      const now = new Date().toISOString();
+      return {
+        ...batch,
+        lines: batch.lines.map((line) =>
+          line.id !== input.lineId
+            ? line
+            : {
+                ...line,
+                verificationStatus: status,
+                verifiedAt: status === 'UNVERIFIED' ? undefined : now,
+                verifiedByName:
+                  status === 'UNVERIFIED'
+                    ? undefined
+                    : input.actorName?.trim() || line.verifiedByName,
+                verificationNote:
+                  status === 'UNVERIFIED'
+                    ? undefined
+                    : input.note?.trim() || undefined,
+              },
+        ),
+      };
     },
     [apiFetch, getBatch],
   );
@@ -1108,6 +1329,7 @@ export function useExternalVetCommissionsApi() {
       submitBatch,
       sendToAdminReview,
       reviewLine,
+      setLineVerification,
       bulkReviewLines,
       initiatePayment,
       markPaid,
@@ -1116,6 +1338,7 @@ export function useExternalVetCommissionsApi() {
       listLines,
       markAwaitingSonarwaReimbursement,
       markReimbursedBySonarwa,
+      checkMicrochipConflicts,
       getOverview,
       getPerformance,
     }),
@@ -1134,6 +1357,7 @@ export function useExternalVetCommissionsApi() {
       submitBatch,
       sendToAdminReview,
       reviewLine,
+      setLineVerification,
       bulkReviewLines,
       initiatePayment,
       markPaid,
@@ -1142,6 +1366,7 @@ export function useExternalVetCommissionsApi() {
       listLines,
       markAwaitingSonarwaReimbursement,
       markReimbursedBySonarwa,
+      checkMicrochipConflicts,
       getOverview,
       getPerformance,
     ],

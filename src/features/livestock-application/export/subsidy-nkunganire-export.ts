@@ -72,6 +72,25 @@ const SHEET_LAYOUT: Record<LivestockSpeciesGroup, SheetLayout> = {
     maxDataRows: 15,
     speciesLabel: 'INGURUBE',
   },
+  CROP: {
+    sheetName: 'Ingurube',
+    header: {
+      district: { row: 7, col: 1, format: (v) => `AKARERE : ${v}`.trim() },
+      sector: { row: 9, col: 1, format: (v) => `UMURENGE: ${v}`.trim() },
+      species: { row: 11, col: 1, format: (label) => `UBWOKO BW'AMATUNGO: ${label}` },
+      maleCount: { row: 10, col: 7 },
+      femaleCount: { row: 10, col: 9 },
+    },
+    headerRow: 14,
+    dataStartRow: 15,
+    dataColOffset: 0,
+    totalRow: 30,
+    totalPremiumCol: 8,
+    totalFarmerCol: 9,
+    totalGovtCol: 10,
+    maxDataRows: 15,
+    speciesLabel: 'IBIHINGWA',
+  },
   CATTLE: {
     sheetName: 'Ingurube',
     header: {

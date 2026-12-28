@@ -86,6 +86,15 @@ export const LIVESTOCK_FINANCE_ENDPOINTS = {
    * Response: `[{ month, totalMonthPaid, vets: [{ vet, totalPaid }] }]`
    * or `{ data: [...] }`. Month names: January … December.
    */
+  /**
+   * GET — livestock applications finance marked paid during one bi-weekly cycle.
+   * Filtered by VetApplication.commissionPaidAt in [startDate, endDate].
+   */
+  getPaidLivestockApplicationsByCycle: (startDate: string, endDate: string): string => {
+    const search = new URLSearchParams({ startDate, endDate });
+    return `/getPaidLivestockApplicationsByCycle?${search.toString()}`;
+  },
+
   getLivestockPaidBatchesByYear: (year: number): string => {
     const search = new URLSearchParams({ year: String(year) });
     return `/getLivestockPaidBatchesByYear?${search.toString()}`;

@@ -36,6 +36,19 @@ import {
   parseCommissionSheet,
   type ColumnMatch,
 } from '../parse-commission-sheet';
+import { analyzeBatchChipIssues } from '../batch-chip-validation';
+import {
+  historyConflictsSummaryMessage,
+  type MicrochipHistoryConflict,
+} from '../chip-history-conflicts';
+import { normalizeMicrochip } from '../normalize-microchip';
+import {
+  normalizeContractKey,
+  periodLabel as productionsPeriodLabel,
+  useSonarwaProductionsApi,
+  type SonarwaProductionsLookupHit,
+} from '@/features/sonarwa-productions';
+// Hint-only: never auto-approves claims from productions match.
 import {
   emptyPayeeSnapshot,
   payeeFormComplete,
@@ -133,6 +146,7 @@ export function UploadCommissionWizard({
   editBatch = null,
 }: Props) {
   const api = useExternalVetCommissionsApi();
+  const productionsApi = useSonarwaProductionsApi();
   const defaultsApi = useCompanyCommissionDefaultsApi();
   const { showToast, ToastContainer } = useToast();
   const isSelfService = Boolean(selfServiceProfile);
@@ -149,7 +163,16 @@ export function UploadCommissionWizard({
     FALLBACK_LIVESTOCK_COMPANY_COMMISSION_PERCENT,
   );
   const [sheetLines, setSheetLines] = useState<
-    Omit<ExternalVetCommissionLine, 'id' | 'lineStatus' | 'reviewEvents'>[]
+    Omit<
+      ExternalVetCommissionLine,
+      | 'id'
+      | 'lineStatus'
+      | 'reviewEvents'
+      | 'verificationStatus'
+      | 'verifiedAt'
+      | 'verifiedByName'
+      | 'verificationNote'
+    >[]
   >([]);
   const [parseErrors, setParseErrors] = useState<string[]>([]);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
@@ -157,6 +180,15 @@ export function UploadCommissionWizard({
   const [detectedLanguage, setDetectedLanguage] = useState<
     ClaimFormLanguage | undefined
   >();
+  const [historyConflicts, setHistoryConflicts] = useState<
+    MicrochipHistoryConflict[]
+  >([]);
+  const [historyCheckBusy, setHistoryCheckBusy] = useState(false);
+  const [historyCheckError, setHistoryCheckError] = useState<string>();
+  const [productionHits, setProductionHits] = useState<
+    SonarwaProductionsLookupHit[]
+  >([]);
+  const [productionLookupBusy, setProductionLookupBusy] = useState(false);
   const [isParsing, setIsParsing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [templateBusy, setTemplateBusy] = useState<ClaimFormLanguage | null>(
@@ -213,6 +245,11 @@ export function UploadCommissionWizard({
     setParseWarnings([]);
     setColumnMatches([]);
     setDetectedLanguage(undefined);
+    setHistoryConflicts([]);
+    setHistoryCheckBusy(false);
+    setHistoryCheckError(undefined);
+    setProductionHits([]);
+    setProductionLookupBusy(false);
     setSelectedExternalVetId(null);
     setLinkedUserId(undefined);
     setPayee(emptyPayeeSnapshot());
@@ -243,7 +280,18 @@ export function UploadCommissionWizard({
       );
       setPayee({ ...editBatch.payee });
       setSheetLines(
-        editBatch.lines.map(({ id: _id, lineStatus: _s, reviewEvents: _e, ...rest }) => rest),
+        editBatch.lines.map(
+          ({
+            id: _id,
+            lineStatus: _s,
+            reviewEvents: _e,
+            verificationStatus: _v,
+            verifiedAt: _va,
+            verifiedByName: _vn,
+            verificationNote: _note,
+            ...rest
+          }) => rest,
+        ),
       );
       setFile(null);
       setParseErrors([]);
@@ -370,6 +418,106 @@ export function UploadCommissionWizard({
     [sheetLines, effectiveCompanyCommissionPercent],
   );
 
+  const chipIssueReport = useMemo(() => analyzeBatchChipIssues(lines), [lines]);
+
+  const historyConflictByChip = useMemo(() => {
+    const map = new Map<string, MicrochipHistoryConflict>();
+    for (const conflict of historyConflicts) {
+      map.set(conflict.microchipNormalized, conflict);
+    }
+    return map;
+  }, [historyConflicts]);
+
+  const hasHistoryConflicts = historyConflicts.length > 0;
+  const chipGateBlocked =
+    chipIssueReport.hasBlockingIssues ||
+    hasHistoryConflicts ||
+    historyCheckBusy ||
+    Boolean(historyCheckError);
+
+  useEffect(() => {
+    if (!open || step !== 3 || !lines.length || chipIssueReport.hasBlockingIssues) {
+      setHistoryConflicts([]);
+      setHistoryCheckError(undefined);
+      setHistoryCheckBusy(false);
+      setProductionHits([]);
+      setProductionLookupBusy(false);
+      return;
+    }
+
+    let cancelled = false;
+    setHistoryCheckBusy(true);
+    setHistoryCheckError(undefined);
+    setProductionLookupBusy(true);
+
+    void api
+      .checkMicrochipConflicts({
+        microchips: lines.map((line) => line.microchipNumber),
+        excludeBatchId: editBatch?.id,
+      })
+      .then((result) => {
+        if (cancelled) return;
+        setHistoryConflicts(result.conflicts);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setHistoryConflicts([]);
+        setHistoryCheckError(
+          err instanceof Error
+            ? err.message
+            : 'Failed to check microchip history',
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryCheckBusy(false);
+      });
+
+    void productionsApi
+      .lookupContracts(lines.map((line) => line.contract))
+      .then((hits) => {
+        if (!cancelled) setProductionHits(hits);
+      })
+      .catch(() => {
+        if (!cancelled) setProductionHits([]);
+      })
+      .finally(() => {
+        if (!cancelled) setProductionLookupBusy(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    api,
+    productionsApi,
+    chipIssueReport.hasBlockingIssues,
+    editBatch?.id,
+    lines,
+    open,
+    step,
+  ]);
+
+  const productionHitByKey = useMemo(() => {
+    const map = new Map<string, SonarwaProductionsLookupHit>();
+    for (const hit of productionHits) {
+      if (!map.has(hit.contractKey)) map.set(hit.contractKey, hit);
+    }
+    return map;
+  }, [productionHits]);
+
+  const productionMatchCount = useMemo(() => {
+    const keys = new Set(
+      lines
+        .map((line) => normalizeContractKey(line.contract))
+        .filter(Boolean),
+    );
+    let matched = 0;
+    for (const key of keys) {
+      if (productionHitByKey.has(key)) matched += 1;
+    }
+    return { matched, total: keys.size };
+  }, [lines, productionHitByKey]);
+
   const totalCompanyCommission = useMemo(
     () => lines.reduce((sum, l) => sum + l.companyCommission, 0),
     [lines],
@@ -468,6 +616,22 @@ export function UploadCommissionWizard({
     }
     if (isEdit && !lines.length) {
       showToast('This request has no lines to keep or replace', 'error');
+      return;
+    }
+    if (chipIssueReport.hasBlockingIssues) {
+      showToast(chipIssueReport.summaryMessage, 'error');
+      return;
+    }
+    if (historyCheckBusy) {
+      showToast('Still checking microchip history…', 'info');
+      return;
+    }
+    if (historyCheckError) {
+      showToast(historyCheckError, 'error');
+      return;
+    }
+    if (hasHistoryConflicts) {
+      showToast(historyConflictsSummaryMessage(historyConflicts), 'error');
       return;
     }
 
@@ -636,11 +800,41 @@ export function UploadCommissionWizard({
           ? 'Confirm & save'
           : 'Confirm & submit';
 
-  const previewRows = lines.slice(0, 20);
+  const previewEntries = useMemo(() => {
+    const entries = lines.map((line, rowIndex) => ({ line, rowIndex }));
+    const isProblem = (rowIndex: number) => {
+      if (chipIssueReport.issueRowIndexes.has(rowIndex)) return true;
+      const chip = normalizeMicrochip(lines[rowIndex]?.microchipNumber);
+      return Boolean(chip && historyConflictByChip.has(chip));
+    };
+    if (!chipIssueReport.hasBlockingIssues && !hasHistoryConflicts) {
+      return entries.slice(0, 20);
+    }
+    // Prefer showing every problem row when chips block submit.
+    const issueRows = entries.filter((entry) => isProblem(entry.rowIndex));
+    const extras = entries
+      .filter((entry) => !isProblem(entry.rowIndex))
+      .slice(0, Math.max(0, 20 - issueRows.length));
+    return [...issueRows, ...extras];
+  }, [
+    lines,
+    chipIssueReport,
+    hasHistoryConflicts,
+    historyConflictByChip,
+  ]);
   const canKeepExistingSheet = isEdit && lines.length > 0 && !file;
   const previewColumns = commissionLineColumnsForAudience(
     isSelfService ? 'self_service' : 'admin',
   );
+  const chipIssueByRow = useMemo(() => {
+    const map = new Map<number, typeof chipIssueReport.issues>();
+    for (const issue of chipIssueReport.issues) {
+      const list = map.get(issue.rowIndex) ?? [];
+      list.push(issue);
+      map.set(issue.rowIndex, list);
+    }
+    return map;
+  }, [chipIssueReport.issues]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -1092,6 +1286,80 @@ export function UploadCommissionWizard({
                 </ul>
               ) : null}
 
+              {chipIssueReport.hasBlockingIssues ? (
+                <div className="space-y-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-900">
+                  <p className="font-semibold">{chipIssueReport.summaryMessage}</p>
+                  <p className="text-xs text-rose-800">
+                    Remove duplicate tags from the spreadsheet (or fill missing
+                    chips), then re-upload. Submit stays blocked until every row
+                    has a unique microchip / tag.
+                  </p>
+                  <ul className="max-h-40 space-y-1 overflow-auto text-xs">
+                    {chipIssueReport.issues.map((issue) => (
+                      <li key={`${issue.code}-${issue.rowIndex}`}>
+                        <span className="font-medium uppercase tracking-wide">
+                          {issue.code === 'DUPLICATE_IN_BATCH'
+                            ? 'Duplicate'
+                            : 'Missing'}
+                        </span>
+                        {' · '}
+                        {issue.message}
+                        {issue.contract ? ` · contract ${issue.contract}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {historyCheckBusy || productionLookupBusy ? (
+                <p className="flex items-center gap-2 text-sm text-slate-600">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {historyCheckBusy
+                    ? 'Checking microchips against prior claims…'
+                    : 'Looking up contracts in SONARWA productions…'}
+                </p>
+              ) : null}
+              {!productionLookupBusy && lines.length > 0 ? (
+                <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-3 text-sm text-sky-950">
+                  <p className="font-semibold">
+                    SONARWA productions match · {productionMatchCount.matched} /{' '}
+                    {productionMatchCount.total} unique contracts
+                  </p>
+                  <p className="mt-0.5 text-xs text-sky-900/80">
+                    Hint only — a match never auto-approves a line. Current-month
+                    claims often appear before the SONARWA file is imported.
+                  </p>
+                </div>
+              ) : null}
+              {historyCheckError ? (
+                <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                  {historyCheckError}
+                </p>
+              ) : null}
+              {hasHistoryConflicts ? (
+                <div className="space-y-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-900">
+                  <p className="font-semibold">
+                    {historyConflictsSummaryMessage(historyConflicts)}
+                  </p>
+                  <p className="text-xs text-rose-800">
+                    A second claim on the same chip is blocked while prior cover
+                    is still inside the 1-year term (or not yet expired). After
+                    expiry / ≥ 1 year, renewal is allowed.
+                  </p>
+                  <ul className="max-h-40 space-y-1 overflow-auto text-xs">
+                    {historyConflicts.map((conflict) => (
+                      <li key={`${conflict.microchipNormalized}-${conflict.conflictingLineId}`}>
+                        <span className="font-medium uppercase tracking-wide">
+                          Active policy
+                        </span>
+                        {' · '}
+                        {conflict.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
               <div className="overflow-hidden rounded-xl border border-slate-200 shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/90 px-4 py-2.5">
                   <div>
@@ -1099,7 +1367,7 @@ export function UploadCommissionWizard({
                       Commission lines preview
                     </p>
                     <p className="text-xs text-slate-500">
-                      Showing {previewRows.length} of {lines.length} row
+                      Showing {previewEntries.length} of {lines.length} row
                       {lines.length === 1 ? '' : 's'}
                     </p>
                   </div>
@@ -1116,40 +1384,116 @@ export function UploadCommissionWizard({
                             {COMMISSION_LINE_COLUMN_LABELS[key]}
                           </th>
                         ))}
+                        {chipIssueReport.hasBlockingIssues ||
+                        hasHistoryConflicts ? (
+                          <th className="whitespace-nowrap border-b border-slate-200 bg-white px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-rose-700">
+                            Chip check
+                          </th>
+                        ) : null}
                       </tr>
                     </thead>
                     <tbody>
-                      {previewRows.map((line, idx) => (
-                        <tr
-                          key={`${line.contract}-${line.clientId}-${idx}`}
-                          className={
-                            idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'
-                          }
-                        >
-                          {previewColumns.map((key) => (
-                            <td
-                              key={key}
-                              className={`whitespace-nowrap border-b border-slate-100 px-3 py-2 text-slate-800 ${
-                                PREVIEW_MONO_KEYS.has(key)
-                                  ? 'font-mono text-[11px] tracking-tight'
-                                  : ''
-                              } ${
-                                PREVIEW_MONEY_KEYS.has(key)
-                                  ? 'text-right font-medium tabular-nums'
-                                  : ''
-                              }`}
-                            >
-                              {formatCommissionLineCell(line, key) || '—'}
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
+                      {previewEntries.map(({ line, rowIndex }, idx) => {
+                        const rowIssues = chipIssueByRow.get(rowIndex) ?? [];
+                        const historyHit = historyConflictByChip.get(
+                          normalizeMicrochip(line.microchipNumber),
+                        );
+                        const hasIssue = rowIssues.length > 0 || Boolean(historyHit);
+                        const chipLabel = rowIssues.some(
+                          (i) => i.code === 'DUPLICATE_IN_BATCH',
+                        )
+                          ? 'Duplicate in batch'
+                          : rowIssues.some((i) => i.code === 'MISSING_MICROCHIP')
+                            ? 'Missing chip'
+                            : historyHit
+                              ? 'Active policy conflict'
+                              : null;
+                        return (
+                          <tr
+                            key={`${line.contract}-${line.clientId}-${rowIndex}`}
+                            className={
+                              hasIssue
+                                ? 'bg-rose-50/90'
+                                : idx % 2 === 0
+                                  ? 'bg-white'
+                                  : 'bg-slate-50/70'
+                            }
+                          >
+                            {previewColumns.map((key) => {
+                              const productionHit =
+                                key === 'contract'
+                                  ? productionHitByKey.get(
+                                      normalizeContractKey(line.contract),
+                                    )
+                                  : undefined;
+                              return (
+                              <td
+                                key={key}
+                                className={`whitespace-nowrap border-b border-slate-100 px-3 py-2 text-slate-800 ${
+                                  PREVIEW_MONO_KEYS.has(key)
+                                    ? 'font-mono text-[11px] tracking-tight'
+                                    : ''
+                                } ${
+                                  PREVIEW_MONEY_KEYS.has(key)
+                                    ? 'text-right font-medium tabular-nums'
+                                    : ''
+                                } ${
+                                  key === 'microchipNumber' && hasIssue
+                                    ? 'font-semibold text-rose-800'
+                                    : ''
+                                }`}
+                              >
+                                <div className="flex flex-col gap-0.5">
+                                  <span>
+                                    {formatCommissionLineCell(line, key) || '—'}
+                                  </span>
+                                  {key === 'contract' ? (
+                                    productionHit ? (
+                                      <span className="text-[10px] font-medium text-sky-700">
+                                        Found in SONARWA productions (
+                                        {productionsPeriodLabel(
+                                          productionHit.periodYear,
+                                          productionHit.periodMonth,
+                                        )}
+                                        )
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-medium text-slate-400">
+                                        Not in imported productions yet
+                                      </span>
+                                    )
+                                  ) : null}
+                                </div>
+                              </td>
+                              );
+                            })}
+                            {chipIssueReport.hasBlockingIssues ||
+                            hasHistoryConflicts ? (
+                              <td className="whitespace-nowrap border-b border-slate-100 px-3 py-2">
+                                {chipLabel ? (
+                                  <span className="inline-flex rounded-md bg-rose-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-800">
+                                    {chipLabel}
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] uppercase tracking-wide text-emerald-700">
+                                    OK
+                                  </span>
+                                )}
+                              </td>
+                            ) : null}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
-                {lines.length > 20 ? (
+                {lines.length > previewEntries.length ? (
                   <p className="border-t border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-500">
-                    First 20 rows shown — all {lines.length} will be submitted.
+                    Showing {previewEntries.length} of {lines.length} rows
+                    {chipIssueReport.hasBlockingIssues || hasHistoryConflicts
+                      ? ' (problem rows listed first)'
+                      : ' — all rows are included when you save'}
+                    .
                   </p>
                 ) : null}
               </div>
@@ -1199,7 +1543,17 @@ export function UploadCommissionWizard({
             </div>
           ) : null}
           {step === 3 ? (
-            <Button onClick={() => void handleSubmit()} disabled={isSubmitting}>
+            <Button
+              onClick={() => void handleSubmit()}
+              disabled={isSubmitting || chipGateBlocked}
+              title={
+                chipIssueReport.hasBlockingIssues
+                  ? chipIssueReport.summaryMessage
+                  : hasHistoryConflicts
+                    ? historyConflictsSummaryMessage(historyConflicts)
+                    : historyCheckError || undefined
+              }
+            >
               {isSubmitting ? (
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               ) : null}

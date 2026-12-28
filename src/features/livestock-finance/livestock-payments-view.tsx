@@ -26,6 +26,11 @@ import type {
   LivestockFinanceVet,
   LivestockFinanceVetTotals,
 } from './domain';
+import { DataExportActions } from '@/components/ui/data-export-actions';
+import {
+  exportFinanceSettlementToExcel,
+  exportFinanceSettlementToPdf,
+} from '@/shared/export/finance-settlement-exports';
 import { downloadVetCommissionMemoExcel } from './export/vet-commission-memo-export';
 import VetApplicationsModal from './components/vet-applications-modal';
 import { todayDateInputValue } from '@/utils/date-formatter';
@@ -186,6 +191,43 @@ export default function LivestockPaymentsView() {
     );
   };
 
+  const settlementParams = () => ({
+    rows: sortedVets.map((vet) => ({
+      name: vet.name,
+      email: vet.email,
+      phoneNumber: vet.phoneNumber,
+      bankName: vet.bankName,
+      bankAccountNumber: vet.bankAccountNumber,
+      district: vet.district,
+      applicationsCount: vet.applicationsCount,
+      totalCommission: vet.veterinaryCommission,
+      netPremium: vet.netPremium,
+    })),
+    title: 'Livestock finance settlement',
+    filenameBase: 'livestock_finance',
+    startDate: range.startDate,
+    endDate: range.endDate,
+    statusLabel: applicationStatus,
+  });
+
+  const exportExcel = async () => {
+    if (!sortedVets.length) {
+      showToast('No veterinarians to export for the selected date range.', 'info');
+      return;
+    }
+    await exportFinanceSettlementToExcel(settlementParams());
+    showToast('Finance sheet exported to Excel.', 'success');
+  };
+
+  const exportPdf = async () => {
+    if (!sortedVets.length) {
+      showToast('No veterinarians to export for the selected date range.', 'info');
+      return;
+    }
+    await exportFinanceSettlementToPdf(settlementParams());
+    showToast('Finance sheet exported to PDF.', 'success');
+  };
+
   const exportMemo = async () => {
     if (!sortedVets.length) {
       showToast('No veterinarians to export for the selected date range.', 'info');
@@ -241,6 +283,11 @@ export default function LivestockPaymentsView() {
               </div>
 
               <div className="flex flex-col sm:flex-row gap-3 sm:items-center">
+                <DataExportActions
+                  onExportExcel={exportExcel}
+                  onExportPdf={exportPdf}
+                  disabled={vets.length === 0}
+                />
                 <Button
                   onClick={exportMemo}
                   variant="outline"

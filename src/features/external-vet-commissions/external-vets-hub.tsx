@@ -47,6 +47,12 @@ import {
   summarizeStageReview,
 } from './line-review';
 import { linesFromBatch } from './mappers';
+import { assertNoBlockingChipIssues } from './batch-chip-validation';
+import {
+  isBatchVerificationComplete,
+  summarizeLineVerification,
+  verificationGateMessage,
+} from './line-verification';
 import { useAuth } from '@/context/AuthContext';
 import { BatchDetailPanel } from './components/batch-detail-panel';
 import { BatchListTable } from './components/batch-list-table';
@@ -388,8 +394,9 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
       startDate: startDate || undefined,
       endDate: endDate || undefined,
       search: search || undefined,
+      includeCompanyCommission: !isVet,
     }),
-    [endDate, filteredBatches, search, startDate, tab],
+    [endDate, filteredBatches, isVet, search, startDate, tab],
   );
 
   const handleExportExcel = useCallback(async () => {
@@ -470,6 +477,17 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
     if (!detail || !canSubmitDraftBatch(detail)) {
       showToast(
         'Only draft or rejected requests with lines can be submitted',
+        'error',
+      );
+      return;
+    }
+    try {
+      assertNoBlockingChipIssues(detail.lines);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Fix duplicate or missing microchips before submit',
         'error',
       );
       return;
@@ -566,6 +584,13 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
       );
       return;
     }
+    if (!isBatchVerificationComplete(detail.lines)) {
+      showToast(
+        verificationGateMessage(summarizeLineVerification(detail.lines)),
+        'error',
+      );
+      return;
+    }
     if (!canSendBatchToAdminReview(detail)) {
       showToast('This request cannot be sent to admin yet', 'error');
       return;
@@ -617,6 +642,13 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
       );
       return;
     }
+    if (!isBatchVerificationComplete(detail.lines)) {
+      showToast(
+        verificationGateMessage(summarizeLineVerification(detail.lines)),
+        'error',
+      );
+      return;
+    }
     if (!canApproveBatchForPayment(detail)) {
       showToast('This request cannot be marked ready to pay yet', 'error');
       return;
@@ -649,6 +681,34 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
       showToast(err instanceof Error ? err.message : 'Reject failed', 'error');
     } finally {
       setActionBusy(false);
+    }
+  }
+
+  async function handleSetLineVerification(input: {
+    lineId: string;
+    status:
+      | 'UNVERIFIED'
+      | 'VERIFIED_IN_SONARWA'
+      | 'NOT_FOUND'
+      | 'FRAUD_SUSPECT';
+    note?: string;
+  }) {
+    if (!detail) return;
+    const updated = await api.setLineVerification({
+      batchId: detail.id,
+      lineId: input.lineId,
+      status: input.status,
+      note: input.note,
+      actorName: user?.fullName || 'Reviewer',
+      currentBatch: detail,
+    });
+    setDetail(updated);
+    const listLine = linesFromBatch(updated).find((l) => l.id === input.lineId);
+    if (listLine) {
+      setLinesWorkspaceSync({
+        tick: Date.now(),
+        patches: new Map([[listLine.id, listLine]]),
+      });
     }
   }
 
@@ -1225,6 +1285,7 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
           <BatchListTable
             batches={filteredBatches}
             isLoading={isLoading}
+            showCompanyCommission={!isVet}
             emptyMessage={
               tab === 'sonarwa-review'
                 ? 'No requests pending SONARWA review.'
@@ -1360,6 +1421,11 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
               ? (input) => handleBulkReviewLines(input)
               : undefined
           }
+          onSetLineVerification={
+            canLineReview
+              ? (input) => handleSetLineVerification(input)
+              : undefined
+          }
         />
       ) : null}
 
@@ -1397,6 +1463,7 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
         open={Boolean(withdrawTarget)}
         target={withdrawTarget}
         busy={actionBusy}
+        showCompanyCommission={!isVet}
         onCancel={() => {
           if (!actionBusy) setWithdrawTarget(null);
         }}

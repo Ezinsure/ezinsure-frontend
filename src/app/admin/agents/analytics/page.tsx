@@ -416,7 +416,7 @@ export default function AgentAnalyticsPage() {
         averageCommission: averageCommission,
         totalRevenue: totalRevenue,
         createdAt: new Date(2024, 0, index + 1).toISOString(),
-        bankName: ['BK', 'Equity Bank', 'Bank of Kigali', 'I&M Bank', 'GT Bank'][index % 5],
+        bankName: ['BK', 'Equity Bank', 'Bank of Kigali', 'I&M Bank', 'GT Bank','Umwalimu Sacco'][index % 5],
         bankAccountNumber: `${String(Math.floor(Math.random() * 1000000000)).padStart(10, '0')}`
       });
     });

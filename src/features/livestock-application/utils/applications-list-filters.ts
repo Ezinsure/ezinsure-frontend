@@ -47,7 +47,6 @@ export const LIST_STATUS_FILTER_OPTIONS: LivestockApplicationStatus[] = [
   'READY_TO_BE_PAID',
   'PAID',
   'CANCELLED',
-  'REJECTED',
 ];
 
 export const PAYMENT_FILTER_OPTIONS: { value: PaymentFilter; label: string }[] = [
@@ -105,6 +104,7 @@ export function applyApplicationsListFilters(
   const query = filters.search.trim().toLowerCase();
 
   return items.filter((app) => {
+    if (app.status === 'REJECTED') return false;
     if (filters.speciesGroup !== 'ALL' && app.speciesGroup !== filters.speciesGroup) {
       return false;
     }

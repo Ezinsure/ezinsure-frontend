@@ -9,6 +9,7 @@ export const PREMIUM_RATE_PERCENT_BY_ANIMAL_TYPE: Record<string, number> = {
   Inka: 5.5,
   Inkoko: 5.5,
   Ingurube: 6,
+  Ibihingwa: 5.5,
 };
 
 const DEFAULT_RATE = 5.5;

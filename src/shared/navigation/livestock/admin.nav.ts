@@ -41,7 +41,7 @@ export function getLivestockAdminNavigation(rolePrefix: LivestockAdminRolePrefix
         { href: `${base}/applications`, label: 'Applications', icon: FileText },
         { href: `${base}/renewals`, label: 'Renewals', icon: RefreshCw },
         { href: `${base}/commission-review`, label: 'Admin Review', icon: Wallet },
-        { href: `${base}/vet-analytics`, label: 'Vet Analytics', icon: Stethoscope },
+        { href: `${base}/vet-analytics`, label: 'Vet performance', icon: Stethoscope },
         {
           href: `${base}/external-vets`,
           label: 'Commission Requests',

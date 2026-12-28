@@ -5,7 +5,7 @@
 
 import type { InsuranceProviderId } from '@/shared/insurance-providers';
 
-export type LivestockSpeciesGroup = 'CATTLE' | 'POULTRY' | 'PIG';
+export type LivestockSpeciesGroup = 'CATTLE' | 'POULTRY' | 'PIG' | 'CROP';
 
 export type LivestockOwnerMode = 'SINGLE_OWNER' | 'MULTI_OWNER';
 

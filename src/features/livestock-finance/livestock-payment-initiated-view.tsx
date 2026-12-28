@@ -18,6 +18,11 @@ import { MainLayout } from '@/components/ui/main-layout';
 import { useToast } from '@/components/ui/toast';
 import { useLivestockFinanceApi } from './api';
 import type { LivestockFinanceDateRange, LivestockFinanceVet, LivestockFinanceVetTotals } from './domain';
+import { DataExportActions } from '@/components/ui/data-export-actions';
+import {
+  exportFinanceSettlementToExcel,
+  exportFinanceSettlementToPdf,
+} from '@/shared/export/finance-settlement-exports';
 import { downloadVetCommissionMemoExcel } from './export/vet-commission-memo-export';
 import VetApplicationsModal from './components/vet-applications-modal';
 import { todayDateInputValue } from '@/utils/date-formatter';
@@ -168,6 +173,43 @@ export default function LivestockPaymentInitiatedView() {
     );
   };
 
+  const settlementParams = () => ({
+    rows: sortedVets.map((vet) => ({
+      name: vet.name,
+      email: vet.email,
+      phoneNumber: vet.phoneNumber,
+      bankName: vet.bankName,
+      bankAccountNumber: vet.bankAccountNumber,
+      district: vet.district,
+      applicationsCount: vet.applicationsCount,
+      totalCommission: vet.veterinaryCommission,
+      netPremium: vet.netPremium,
+    })),
+    title: 'Livestock finance — payment initiated',
+    filenameBase: 'livestock_finance_initiated',
+    startDate: selectedRange.startDate,
+    endDate: selectedRange.endDate,
+    statusLabel: 'PAYMENT_INITIATED',
+  });
+
+  const exportExcel = async () => {
+    if (!sortedVets.length) {
+      showToast('No veterinarians to export for the selected month.', 'info');
+      return;
+    }
+    await exportFinanceSettlementToExcel(settlementParams());
+    showToast('Finance sheet exported to Excel.', 'success');
+  };
+
+  const exportPdf = async () => {
+    if (!sortedVets.length) {
+      showToast('No veterinarians to export for the selected month.', 'info');
+      return;
+    }
+    await exportFinanceSettlementToPdf(settlementParams());
+    showToast('Finance sheet exported to PDF.', 'success');
+  };
+
   const exportMemo = async () => {
     if (vets.length === 0) {
       showToast('No veterinarians to export for the selected month.', 'info');
@@ -222,6 +264,11 @@ export default function LivestockPaymentInitiatedView() {
                 </p>
               </div>
               <div className="flex gap-2 flex-col sm:flex-row">
+                <DataExportActions
+                  onExportExcel={exportExcel}
+                  onExportPdf={exportPdf}
+                  disabled={vets.length === 0}
+                />
                 <Button
                   variant="outline"
                   size="sm"
