@@ -3,6 +3,7 @@ import type {
   PlateLookupReminderRecipient,
   PlateLookupResult,
 } from './types';
+import { newIdempotencyKey } from '@/features/finance-ledger/ui/idempotency';
 import { normalizePlateNumber, parsePlateLookupResponse } from './normalize';
 
 export async function fetchPlateLookup(
@@ -83,6 +84,7 @@ export async function sendPlateLookupReminders(
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
+        'Idempotency-Key': newIdempotencyKey(),
       },
       body: JSON.stringify({
         applicationId: input.applicationId,

@@ -376,6 +376,10 @@ export function parsePlateLookupResponse(
   const fallbackStats = computeStatsFromApplications(applications);
 
   const derived = derivePlateLookupDossier(applications);
+  const hasCurrentFromApi = Object.prototype.hasOwnProperty.call(
+    root,
+    'currentApplication',
+  );
   const currentFromApi = root.currentApplication
     ? normalizePlateLookupApplication(root.currentApplication, plateNumber)
     : null;
@@ -392,7 +396,10 @@ export function parsePlateLookupResponse(
     vehicle: resolveVehicleMeta(payload, applications),
     stats: readStatsFromPayload(payload, fallbackStats),
     applications,
-    currentApplication: currentFromApi ?? derived.currentApplication,
-    previousApplications: previousFromApi ?? derived.previousApplications,
+    currentApplication: hasCurrentFromApi
+      ? currentFromApi
+      : derived.currentApplication,
+    previousApplications:
+      previousFromApi ?? derived.previousApplications,
   };
 }
