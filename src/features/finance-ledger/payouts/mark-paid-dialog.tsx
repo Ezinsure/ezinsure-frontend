@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { todayDateInputValue } from '@/utils/date-formatter';
 import { formatMoney } from '@/utils/money';
 import { FinanceApiError } from '../api/http';
+import { collectAllPages } from '../api/collect-pages';
 import { useFinanceLedgerApi } from '../api/use-finance-ledger-api';
 import { hasErrors, validateMarkPayoutPaid, type Payout, type PayoutVetRow } from '../domain';
 import { useAsyncResource } from '../hooks/use-async-resource';
@@ -23,7 +24,9 @@ export function MarkPaidDialog({ payout, onClose, onPaid }: MarkPaidDialogProps)
   const fetcher = useCallback(
     (signal: AbortSignal) => {
       if (!payoutId) return Promise.resolve({ data: [] as PayoutVetRow[], meta: { page: 1, pageSize: 100, total: 0, totalPages: 1 } });
-      return api.listPayoutVets(payoutId, { pageSize: 100 }, { signal });
+      return collectAllPages((page) =>
+        api.listPayoutVets(payoutId, { page, pageSize: 100 }, { signal }),
+      );
     },
     [api, payoutId],
   );

@@ -4,6 +4,7 @@ import { useCallback, useState } from 'react';
 import { formatMoney } from '@/utils/money';
 import { DataExportActions } from '@/components/ui/data-export-actions';
 import { useToast } from '@/components/ui/toast';
+import { collectAllPages } from '../api/collect-pages';
 import { useFinanceLedgerApi } from '../api/use-finance-ledger-api';
 import { useAsyncResource } from '../hooks/use-async-resource';
 import type { LedgerLine, Payout } from '../domain';
@@ -91,19 +92,28 @@ function DetailBody({
   );
   const vetsFetcher = useCallback(
     (signal: AbortSignal) =>
-      api.listPayoutVets(payoutId, { pageSize: 100, sort: '-amount' }, { signal }),
+      collectAllPages((page) =>
+        api.listPayoutVets(
+          payoutId,
+          { page, pageSize: 100, sort: '-amount' },
+          { signal },
+        ),
+      ),
     [api, payoutId],
   );
   const linesFetcher = useCallback(
     (signal: AbortSignal) =>
-      api.listLines(
-        {
-          module: 'livestock',
-          payoutId,
-          pageSize: 100,
-          sort: 'contractNumber',
-        },
-        { signal },
+      collectAllPages((page) =>
+        api.listLines(
+          {
+            module: 'livestock',
+            payoutId,
+            page,
+            pageSize: 100,
+            sort: 'contractNumber',
+          },
+          { signal },
+        ),
       ),
     [api, payoutId],
   );
@@ -251,6 +261,7 @@ function DetailBody({
                   <p className="text-xs text-slate-500">
                     {vet.lineCount} line{vet.lineCount === 1 ? '' : 's'}
                     {vet.phoneNumber ? ` · ${vet.phoneNumber}` : ''}
+                    {vet.district ? ` · ${vet.district}` : ''}
                     {vet.bankName ? ` · ${vet.bankName}` : ''}
                     {vet.bankAccountNumber ? ` · ${vet.bankAccountNumber}` : ''}
                     {vet.paymentReference ? ` · ref ${vet.paymentReference}` : ''}
