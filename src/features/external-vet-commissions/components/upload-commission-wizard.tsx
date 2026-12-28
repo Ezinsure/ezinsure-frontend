@@ -37,6 +37,7 @@ import {
   type ColumnMatch,
 } from '../parse-commission-sheet';
 import { analyzeBatchChipIssues } from '../batch-chip-validation';
+import { analyzeRequiredProdDates } from '../prod-date-validation';
 import {
   historyConflictsSummaryMessage,
   type MicrochipHistoryConflict,
@@ -419,6 +420,10 @@ export function UploadCommissionWizard({
   );
 
   const chipIssueReport = useMemo(() => analyzeBatchChipIssues(lines), [lines]);
+  const prodDateIssueReport = useMemo(
+    () => analyzeRequiredProdDates(lines),
+    [lines],
+  );
 
   const historyConflictByChip = useMemo(() => {
     const map = new Map<string, MicrochipHistoryConflict>();
@@ -431,6 +436,7 @@ export function UploadCommissionWizard({
   const hasHistoryConflicts = historyConflicts.length > 0;
   const chipGateBlocked =
     chipIssueReport.hasBlockingIssues ||
+    prodDateIssueReport.hasBlockingIssues ||
     hasHistoryConflicts ||
     historyCheckBusy ||
     Boolean(historyCheckError);
@@ -537,10 +543,15 @@ export function UploadCommissionWizard({
     const entries = lines.map((line, rowIndex) => ({ line, rowIndex }));
     const isProblem = (rowIndex: number) => {
       if (chipIssueReport.issueRowIndexes.has(rowIndex)) return true;
+      if (prodDateIssueReport.issueRowIndexes.has(rowIndex)) return true;
       const chip = normalizeMicrochip(lines[rowIndex]?.microchipNumber);
       return Boolean(chip && historyConflictByChip.has(chip));
     };
-    if (!chipIssueReport.hasBlockingIssues && !hasHistoryConflicts) {
+    if (
+      !chipIssueReport.hasBlockingIssues &&
+      !prodDateIssueReport.hasBlockingIssues &&
+      !hasHistoryConflicts
+    ) {
       return entries.slice(0, 20);
     }
     // Prefer showing every problem row when chips block submit.
@@ -552,6 +563,7 @@ export function UploadCommissionWizard({
   }, [
     lines,
     chipIssueReport,
+    prodDateIssueReport,
     hasHistoryConflicts,
     historyConflictByChip,
   ]);
@@ -652,6 +664,10 @@ export function UploadCommissionWizard({
     }
     if (chipIssueReport.hasBlockingIssues) {
       showToast(chipIssueReport.summaryMessage, 'error');
+      return;
+    }
+    if (prodDateIssueReport.hasBlockingIssues) {
+      showToast(prodDateIssueReport.summaryMessage, 'error');
       return;
     }
     if (historyCheckBusy) {
@@ -1312,6 +1328,33 @@ export function UploadCommissionWizard({
                 </div>
               ) : null}
 
+              {prodDateIssueReport.hasBlockingIssues ? (
+                <div className="space-y-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-900">
+                  <p className="font-semibold">
+                    {prodDateIssueReport.summaryMessage}
+                  </p>
+                  <p className="text-xs text-rose-800">
+                    Fill a production date on every claim line. The effective
+                    date is the cover start and is not used as the production
+                    month.
+                  </p>
+                  <ul className="max-h-40 space-y-1 overflow-auto text-xs">
+                    {prodDateIssueReport.issues.map((issue) => (
+                      <li key={`${issue.code}-${issue.rowIndex}`}>
+                        <span className="font-medium uppercase tracking-wide">
+                          {issue.code === 'INVALID_PROD_DATE'
+                            ? 'Unreadable'
+                            : 'Missing'}
+                        </span>
+                        {' · '}
+                        {issue.message}
+                        {issue.contract ? ` · contract ${issue.contract}` : ''}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
               {historyCheckBusy || productionLookupBusy ? (
                 <p className="flex items-center gap-2 text-sm text-slate-600">
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1399,7 +1442,12 @@ export function UploadCommissionWizard({
                         const historyHit = historyConflictByChip.get(
                           normalizeMicrochip(line.microchipNumber),
                         );
-                        const hasIssue = rowIssues.length > 0 || Boolean(historyHit);
+                        const hasProdDateIssue =
+                          prodDateIssueReport.issueRowIndexes.has(rowIndex);
+                        const hasIssue =
+                          rowIssues.length > 0 ||
+                          hasProdDateIssue ||
+                          Boolean(historyHit);
                         const chipLabel = rowIssues.some(
                           (i) => i.code === 'DUPLICATE_IN_BATCH',
                         )
@@ -1440,6 +1488,10 @@ export function UploadCommissionWizard({
                                     : ''
                                 } ${
                                   key === 'microchipNumber' && hasIssue
+                                    ? 'font-semibold text-rose-800'
+                                    : ''
+                                } ${
+                                  key === 'prodDate' && hasProdDateIssue
                                     ? 'font-semibold text-rose-800'
                                     : ''
                                 }`}
@@ -1550,9 +1602,11 @@ export function UploadCommissionWizard({
               title={
                 chipIssueReport.hasBlockingIssues
                   ? chipIssueReport.summaryMessage
-                  : hasHistoryConflicts
-                    ? historyConflictsSummaryMessage(historyConflicts)
-                    : historyCheckError || undefined
+                  : prodDateIssueReport.hasBlockingIssues
+                    ? prodDateIssueReport.summaryMessage
+                    : hasHistoryConflicts
+                      ? historyConflictsSummaryMessage(historyConflicts)
+                      : historyCheckError || undefined
               }
             >
               {isSubmitting ? (

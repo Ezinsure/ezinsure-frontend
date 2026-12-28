@@ -18,6 +18,7 @@ import {
   type ClaimFormLanguage,
   type SheetLineField,
 } from './commission-sheet-schema';
+import { analyzeRequiredProdDates } from './prod-date-validation';
 
 /** How a sheet column was resolved to a canonical field. */
 export type ColumnMatchMethod = 'exact' | 'fuzzy' | 'position';
@@ -503,9 +504,18 @@ export async function parseCommissionSheet(
     });
   }
 
-  const errors = lines.length
-    ? []
-    : ['No filled contract rows were found in the table'];
+  const errors: string[] = [];
+  if (!lines.length) {
+    errors.push('No filled contract rows were found in the table');
+  } else {
+    const prodDateReport = analyzeRequiredProdDates(lines);
+    if (prodDateReport.hasBlockingIssues) {
+      errors.push(prodDateReport.summaryMessage);
+      for (const issue of prodDateReport.issues) {
+        errors.push(issue.message);
+      }
+    }
+  }
 
   return {
     lines,

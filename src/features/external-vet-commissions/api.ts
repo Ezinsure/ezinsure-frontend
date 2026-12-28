@@ -36,6 +36,7 @@ import {
   normalizeList,
 } from './mappers';
 import { assertNoBlockingChipIssues } from './batch-chip-validation';
+import { assertRequiredProdDates } from './prod-date-validation';
 import {
   historyConflictsSummaryMessage,
   type CheckMicrochipConflictsInput,
@@ -541,6 +542,7 @@ export function useExternalVetCommissionsApi() {
         throw new Error('The original request form file is required');
       }
       assertNoBlockingChipIssues(input.lines);
+      assertRequiredProdDates(input.lines);
       const history = await checkMicrochipConflicts({
         microchips: input.lines.map((line) => line.microchipNumber),
       });
@@ -575,6 +577,7 @@ export function useExternalVetCommissionsApi() {
       }
       if (input.lines?.length) {
         assertNoBlockingChipIssues(input.lines);
+        assertRequiredProdDates(input.lines);
         const history = await checkMicrochipConflicts({
           microchips: input.lines.map((line) => line.microchipNumber),
           excludeBatchId: input.batchId,
@@ -671,6 +674,7 @@ export function useExternalVetCommissionsApi() {
     ): Promise<ExternalVetCommissionBatch> => {
       const guardLines = async (batch: ExternalVetCommissionBatch) => {
         assertNoBlockingChipIssues(batch.lines);
+        assertRequiredProdDates(batch.lines);
         const history = await checkMicrochipConflicts({
           microchips: batch.lines.map((line) => line.microchipNumber),
           excludeBatchId: batch.id,

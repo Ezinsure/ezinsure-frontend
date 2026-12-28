@@ -73,6 +73,7 @@ export const CLAIM_FORM_COLUMNS: ColumnDefinition[] = [
     templateIndex: 2,
     official: { en: 'Production Date', rw: "Itariki y'Itangwa" },
     aliases: ['proddate', 'date of production', 'itariki yitangwa'],
+    required: true,
   },
   {
     field: 'branch',

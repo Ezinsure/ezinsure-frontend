@@ -48,6 +48,7 @@ import {
 } from './line-review';
 import { linesFromBatch } from './mappers';
 import { assertNoBlockingChipIssues } from './batch-chip-validation';
+import { assertRequiredProdDates } from './prod-date-validation';
 import {
   isBatchVerificationComplete,
   summarizeLineVerification,
@@ -483,11 +484,12 @@ export default function ExternalVetsHub({ viewRole }: ExternalVetsHubProps) {
     }
     try {
       assertNoBlockingChipIssues(detail.lines);
+      assertRequiredProdDates(detail.lines);
     } catch (err) {
       showToast(
         err instanceof Error
           ? err.message
-          : 'Fix duplicate or missing microchips before submit',
+          : 'Fix duplicate or missing microchips and production dates before submit',
         'error',
       );
       return;
