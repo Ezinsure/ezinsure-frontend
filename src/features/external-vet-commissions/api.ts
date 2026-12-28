@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { useApiClient } from '@/utils/apiClient';
+import { newIdempotencyKey } from '@/features/finance-ledger/ui/idempotency';
 import { EXTERNAL_VET_COMMISSION_ENDPOINTS } from './endpoints';
 import type {
   CreateCommissionBatchInput,
@@ -19,21 +20,14 @@ import type {
   UpdateCommissionBatchInput,
   WithdrawCommissionBatchInput,
 } from './domain';
+import { resolveCompanyCommissionPercent } from './domain';
 import {
-  EXTERNAL_VET_LINES_WORKSPACE_STATUSES,
-  resolveCompanyCommissionPercent,
-  summarizeCommissionLines,
-} from './domain';
-import {
-  applyReviewToBatchLines,
-  buildReviewEvent,
   type BulkReviewLinesInput,
   type ReviewLineInput,
 } from './line-review';
 import type { SetLineVerificationInput } from './line-verification';
 import type { LineVerificationStatus } from './domain';
 import {
-  linesFromBatch,
   mapBatch,
   mapBatchSummary,
   mapLinesResult,
@@ -41,15 +35,12 @@ import {
   mapPerformanceRow,
   normalizeList,
 } from './mappers';
-import { batchCreatedInDateRange } from './export/batch-list-export';
 import { assertNoBlockingChipIssues } from './batch-chip-validation';
 import {
-  findHistoryChipConflicts,
   historyConflictsSummaryMessage,
   type CheckMicrochipConflictsInput,
   type CheckMicrochipConflictsResult,
   type MicrochipHistoryConflict,
-  type PriorChipClaimLine,
 } from './chip-history-conflicts';
 import { normalizeMicrochip } from './normalize-microchip';
 
@@ -293,20 +284,12 @@ function buildUpdateBatchFormData(input: UpdateCommissionBatchInput): FormData {
   return formData;
 }
 
-function resetLinesForResubmit(
-  batch: ExternalVetCommissionBatch,
-): ExternalVetCommissionBatch {
+function mutationHeaders(
+  extra?: Record<string, string>,
+): Record<string, string> {
   return {
-    ...batch,
-    lines: batch.lines.map((line) => ({
-      ...line,
-      lineStatus: 'PENDING_REVIEW' as const,
-      reviewEvents: [],
-      verificationStatus: 'UNVERIFIED' as const,
-      verifiedAt: undefined,
-      verifiedByName: undefined,
-      verificationNote: undefined,
-    })),
+    'Idempotency-Key': newIdempotencyKey(),
+    ...extra,
   };
 }
 
@@ -362,7 +345,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.createExternalVet(),
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(body),
         },
       );
@@ -481,7 +464,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.checkMicrochipConflicts(),
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             microchips,
             ...(input.excludeBatchId
@@ -539,42 +522,11 @@ export function useExternalVetCommissionsApi() {
         return { conflicts };
       }
 
-      if (response.status !== 404) {
-        throw new Error(
-          await errorMessage(response, 'Failed to check microchip history'),
-        );
-      }
-
-      // Local fallback while the dedicated endpoint rolls out.
-      const summaries = await listBatches('ALL');
-      const priorLines: PriorChipClaimLine[] = [];
-      for (const summary of summaries) {
-        if (input.excludeBatchId && summary.id === input.excludeBatchId) {
-          continue;
-        }
-        const batch = await getBatch(summary.id);
-        if (!batch) continue;
-        for (const line of batch.lines) {
-          priorLines.push({
-            id: line.id,
-            microchipNumber: line.microchipNumber,
-            effecDate: line.effecDate,
-            expiryDate: line.expiryDate,
-            lineStatus: line.lineStatus,
-            batchId: batch.id,
-            batchNumber: batch.batchNumber,
-            batchStatus: batch.status,
-          });
-        }
-      }
-
-      return {
-        conflicts: findHistoryChipConflicts(microchips, priorLines, {
-          excludeBatchId: input.excludeBatchId,
-        }),
-      };
+      throw new Error(
+        await errorMessage(response, 'Failed to check microchip history'),
+      );
     },
-    [apiFetch, getBatch, listBatches],
+    [apiFetch],
   );
 
   const createBatch = useCallback(
@@ -601,6 +553,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.createBatch(),
         {
           method: 'POST',
+          headers: mutationHeaders(),
           body: formData,
         },
       );
@@ -615,7 +568,7 @@ export function useExternalVetCommissionsApi() {
   const updateBatch = useCallback(
     async (
       input: UpdateCommissionBatchInput,
-      currentBatch?: ExternalVetCommissionBatch | null,
+      _currentBatch?: ExternalVetCommissionBatch | null,
     ): Promise<ExternalVetCommissionBatch> => {
       if (!String(input.batchId).trim()) {
         throw new Error('batchId is required');
@@ -635,81 +588,22 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.updateBatch(input.batchId),
         {
           method: 'PUT',
+          headers: mutationHeaders(),
           body: formData,
         },
       );
-      if (response.ok) {
-        return mapBatch(unwrapData<unknown>(await readJson(response)));
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to update batch'));
       }
-
-      let batch = currentBatch ?? null;
-      if (!batch || batch.id !== input.batchId) {
-        batch = await getBatch(input.batchId);
-      }
-      if (!batch) throw new Error('Batch not found');
-      if (batch.status !== 'DRAFT' && batch.status !== 'REJECTED') {
-        throw new Error('Only draft or rejected requests can be edited');
-      }
-
-      const replaceSheet = Boolean(input.sourceFile && input.lines?.length);
-      const nextPercent = resolveCompanyCommissionPercent(
-        input.companyCommissionPercent,
-        batch.companyCommissionPercent,
-      );
-
-      if (replaceSheet && input.lines) {
-        const totalVetCommission = input.lines.reduce(
-          (sum, line) => sum + (line.vetCommission || 0),
-          0,
-        );
-        const totalCompanyCommission = input.lines.reduce(
-          (sum, line) => sum + (line.companyCommission || 0),
-          0,
-        );
-        return {
-          ...batch,
-          payee: { ...input.payee },
-          periodLabel: input.periodLabel?.trim() || batch.periodLabel,
-          companyCommissionPercent: nextPercent,
-          sourceFileName:
-            input.sourceFileName ||
-            input.sourceFile?.name ||
-            batch.sourceFileName,
-          sourceDocumentName:
-            input.sourceFileName ||
-            input.sourceFile?.name ||
-            batch.sourceDocumentName,
-          totalVetCommission,
-          totalCompanyCommission,
-          totalCommission: totalCompanyCommission || totalVetCommission,
-          lineCount: input.lines.length,
-          lines: input.lines.map((line, index) => ({
-            ...line,
-            id: `local-line-${index + 1}`,
-            lineStatus: 'PENDING_REVIEW' as const,
-            reviewEvents: [],
-            verificationStatus: 'UNVERIFIED' as const,
-          })),
-        };
-      }
-
-      return {
-        ...batch,
-        payee: { ...input.payee },
-        periodLabel: input.periodLabel?.trim() || batch.periodLabel,
-        companyCommissionPercent: nextPercent,
-      };
+      return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch, checkMicrochipConflicts, getBatch],
+    [apiFetch, checkMicrochipConflicts],
   );
 
   const withdrawBatch = useCallback(
     async (
       input: WithdrawCommissionBatchInput,
-      currentBatch?: ExternalVetCommissionBatch | null,
+      _currentBatch?: ExternalVetCommissionBatch | null,
     ): Promise<ExternalVetCommissionBatch> => {
       const reason = input.reason.trim();
       if (!reason) {
@@ -720,43 +614,18 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.withdrawBatch(input.batchId),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ reason }),
         },
       );
-      if (response.ok) {
-        return mapBatch(unwrapData<unknown>(await readJson(response)));
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(
           await errorMessage(response, 'Failed to withdraw batch'),
         );
       }
-
-      let batch = currentBatch ?? null;
-      if (!batch || batch.id !== input.batchId) {
-        batch = await getBatch(input.batchId);
-      }
-      if (!batch) throw new Error('Batch not found');
-      if (
-        batch.status !== 'PENDING_SONARWA_REVIEW' &&
-        batch.status !== 'PENDING_ADMIN_REVIEW'
-      ) {
-        throw new Error(
-          'Only requests in SONARWA or admin review can be withdrawn',
-        );
-      }
-
-      const now = new Date().toISOString();
-      return {
-        ...resetLinesForResubmit(batch),
-        status: 'DRAFT',
-        reviewNote: undefined,
-        withdrawnAt: now,
-        withdrawReason: reason,
-      };
+      return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch, getBatch],
+    [apiFetch],
   );
 
   const approveBatch = useCallback(
@@ -765,7 +634,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.approveBatch(id),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ note }),
         },
       );
@@ -783,7 +652,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.rejectBatch(id),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ note }),
         },
       );
@@ -816,77 +685,46 @@ export function useExternalVetCommissionsApi() {
       }
       const response = await apiFetch(
         EXTERNAL_VET_COMMISSION_ENDPOINTS.submitBatch(id),
-        { method: 'PUT' },
+        { method: 'PUT', headers: mutationHeaders() },
       );
-      if (response.ok) {
-        return mapBatch(unwrapData<unknown>(await readJson(response)));
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to submit batch'));
       }
-      let batch = currentBatch ?? null;
-      if (!batch || batch.id !== id) batch = await getBatch(id);
-      if (!batch) throw new Error('Batch not found');
-      if (batch.status !== 'DRAFT' && batch.status !== 'REJECTED') {
-        throw new Error('Only draft or rejected requests can be submitted');
-      }
-      await guardLines(batch);
-      const reset =
-        batch.status === 'REJECTED' ? resetLinesForResubmit(batch) : batch;
-      return { ...reset, status: 'PENDING_SONARWA_REVIEW' };
+      return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch, checkMicrochipConflicts, getBatch],
+    [apiFetch, checkMicrochipConflicts],
   );
 
   const sendToAdminReview = useCallback(
     async (
       id: string,
       note?: string,
-      currentBatch?: ExternalVetCommissionBatch | null,
+      _currentBatch?: ExternalVetCommissionBatch | null,
     ): Promise<ExternalVetCommissionBatch> => {
       const response = await apiFetch(
         EXTERNAL_VET_COMMISSION_ENDPOINTS.sendToAdminReview(id),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ note }),
         },
       );
-      if (response.ok) {
-        return mapBatch(unwrapData<unknown>(await readJson(response)));
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(
           await errorMessage(response, 'Failed to send to admin review'),
         );
       }
-      let batch = currentBatch ?? null;
-      if (!batch || batch.id !== id) batch = await getBatch(id);
-      if (!batch) throw new Error('Batch not found');
-      if (batch.status !== 'PENDING_SONARWA_REVIEW') {
-        throw new Error('Batch is not awaiting SONARWA review');
-      }
-      return {
-        ...batch,
-        status: 'PENDING_ADMIN_REVIEW',
-        reviewNote: note?.trim() || batch.reviewNote,
-        reviewedAt: new Date().toISOString(),
-      };
+      return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch, getBatch],
+    [apiFetch],
   );
 
-  /**
-   * Review one line. Falls back to a client-side patch when the endpoint
-   * is not deployed yet (404), so the UI can ship ahead of backend.
-   */
   const reviewLine = useCallback(
     async (
       input: ReviewLineInput & {
         actorId?: string;
         actorName: string;
         actorRole?: string;
-        /** Required for optimistic fallback when GET batch is needed. */
         currentBatch?: ExternalVetCommissionBatch | null;
       },
     ): Promise<ExternalVetCommissionBatch> => {
@@ -901,7 +739,7 @@ export function useExternalVetCommissionsApi() {
         ),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             decision: toLineReviewDecisionWire(input.decision),
             reason: input.reason?.trim() || undefined,
@@ -911,33 +749,12 @@ export function useExternalVetCommissionsApi() {
         },
       );
 
-      if (response.ok) {
-        return mapBatch(unwrapData<unknown>(await readJson(response)));
-      }
-
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to review line'));
       }
-
-      let batch = input.currentBatch ?? null;
-      if (!batch || batch.id !== input.batchId) {
-        batch = await getBatch(input.batchId);
-      }
-      if (!batch) {
-        throw new Error('Batch not found');
-      }
-
-      const event = buildReviewEvent({
-        decision: input.decision,
-        reason: input.reason,
-        stage: input.stage,
-        actorId: input.actorId,
-        actorName: input.actorName,
-        actorRole: input.actorRole,
-      });
-      return applyReviewToBatchLines(batch, [input.lineId], event);
+      return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch, getBatch],
+    [apiFetch],
   );
 
   const setLineVerification = useCallback(
@@ -955,7 +772,7 @@ export function useExternalVetCommissionsApi() {
         ),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             status,
             note: input.note?.trim() || undefined,
@@ -963,44 +780,14 @@ export function useExternalVetCommissionsApi() {
         },
       );
 
-      if (response.ok) {
-        return mapBatch(unwrapData<unknown>(await readJson(response)));
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(
           await errorMessage(response, 'Failed to update line verification'),
         );
       }
-
-      let batch = input.currentBatch ?? null;
-      if (!batch || batch.id !== input.batchId) {
-        batch = await getBatch(input.batchId);
-      }
-      if (!batch) throw new Error('Batch not found');
-
-      const now = new Date().toISOString();
-      return {
-        ...batch,
-        lines: batch.lines.map((line) =>
-          line.id !== input.lineId
-            ? line
-            : {
-                ...line,
-                verificationStatus: status,
-                verifiedAt: status === 'UNVERIFIED' ? undefined : now,
-                verifiedByName:
-                  status === 'UNVERIFIED'
-                    ? undefined
-                    : input.actorName?.trim() || line.verifiedByName,
-                verificationNote:
-                  status === 'UNVERIFIED'
-                    ? undefined
-                    : input.note?.trim() || undefined,
-              },
-        ),
-      };
+      return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch, getBatch],
+    [apiFetch],
   );
 
   const bulkReviewLines = useCallback(
@@ -1023,7 +810,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.bulkReviewLines(input.batchId),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             lineIds: input.lineIds,
             ids: input.lineIds,
@@ -1035,42 +822,21 @@ export function useExternalVetCommissionsApi() {
         },
       );
 
-      if (response.ok) {
-        return mapBatch(unwrapData<unknown>(await readJson(response)));
-      }
-
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(
           await errorMessage(response, 'Failed to bulk review lines'),
         );
       }
-
-      let batch = input.currentBatch ?? null;
-      if (!batch || batch.id !== input.batchId) {
-        batch = await getBatch(input.batchId);
-      }
-      if (!batch) {
-        throw new Error('Batch not found');
-      }
-
-      const event = buildReviewEvent({
-        decision: input.decision,
-        reason: input.reason,
-        stage: input.stage,
-        actorId: input.actorId,
-        actorName: input.actorName,
-        actorRole: input.actorRole,
-      });
-      return applyReviewToBatchLines(batch, input.lineIds, event);
+      return mapBatch(unwrapData<unknown>(await readJson(response)));
     },
-    [apiFetch, getBatch],
+    [apiFetch],
   );
 
   const initiatePayment = useCallback(
     async (id: string): Promise<ExternalVetCommissionBatch> => {
       const response = await apiFetch(
         EXTERNAL_VET_COMMISSION_ENDPOINTS.initiatePayment(id),
-        { method: 'PUT' },
+        { method: 'PUT', headers: mutationHeaders() },
       );
       if (!response.ok) {
         throw new Error(
@@ -1086,7 +852,7 @@ export function useExternalVetCommissionsApi() {
     async (id: string): Promise<ExternalVetCommissionBatch> => {
       const response = await apiFetch(
         EXTERNAL_VET_COMMISSION_ENDPOINTS.markPaid(id),
-        { method: 'PUT' },
+        { method: 'PUT', headers: mutationHeaders() },
       );
       if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to mark paid'));
@@ -1102,7 +868,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.initiatePaymentBulk(),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ ids }),
         },
       );
@@ -1122,7 +888,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.markPaidBulk(),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ ids }),
         },
       );
@@ -1136,10 +902,6 @@ export function useExternalVetCommissionsApi() {
     [apiFetch],
   );
 
-  /**
-   * Prefer GET /lines. If unavailable (404), expand matching reimbursement
-   * batches so the Lines workspace still works during backend rollout.
-   */
   const listLines = useCallback(
     async (params?: {
       status?: ExternalVetCommissionStatus | 'ALL';
@@ -1156,70 +918,12 @@ export function useExternalVetCommissionsApi() {
         }),
       );
 
-      if (response.ok) {
-        return mapLinesResult(await readJson(response));
-      }
-
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to list lines'));
       }
-
-      const statuses: Array<ExternalVetCommissionStatus | 'ALL'> =
-        params?.status && params.status !== 'ALL'
-          ? [params.status]
-          : [...EXTERNAL_VET_LINES_WORKSPACE_STATUSES];
-
-      const batchLists = await Promise.all(
-        statuses.map((status) =>
-          listBatches(status, {
-            startDate: params?.startDate,
-            endDate: params?.endDate,
-          }),
-        ),
-      );
-
-      const byId = new Map<string, ExternalVetCommissionBatchSummary>();
-      for (const list of batchLists) {
-        for (const batch of list) {
-          if (
-            params?.externalVetId &&
-            batch.externalVetId !== params.externalVetId
-          ) {
-            continue;
-          }
-          if (
-            !batchCreatedInDateRange(
-              batch.createdAt,
-              params?.startDate,
-              params?.endDate,
-            )
-          ) {
-            continue;
-          }
-          byId.set(batch.id, batch);
-        }
-      }
-
-      const details = await Promise.all(
-        [...byId.keys()].map(async (id) => {
-          try {
-            return await getBatch(id);
-          } catch {
-            return null;
-          }
-        }),
-      );
-
-      const lines = details
-        .filter((batch): batch is ExternalVetCommissionBatch => batch != null)
-        .flatMap(linesFromBatch);
-
-      return {
-        lines,
-        summary: summarizeCommissionLines(lines),
-      };
+      return mapLinesResult(await readJson(response));
     },
-    [apiFetch, getBatch, listBatches],
+    [apiFetch],
   );
 
   const markAwaitingSonarwaReimbursement = useCallback(
@@ -1238,7 +942,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.markAwaitingSonarwaReimbursement(),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(body),
         },
       );
@@ -1274,7 +978,7 @@ export function useExternalVetCommissionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.markReimbursedBySonarwa(),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify(body),
         },
       );

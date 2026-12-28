@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import { useApiClient } from '@/utils/apiClient';
 import { EXTERNAL_VET_COMMISSION_ENDPOINTS } from '@/features/external-vet-commissions/endpoints';
-import { parseClaimFormDate } from '@/features/external-vet-commissions/chip-history-conflicts';
+import { newIdempotencyKey } from '@/features/finance-ledger/ui/idempotency';
 import {
   assertImportAmountsConsistent,
   type CreateSonarwaProductionImportInput,
@@ -23,11 +23,6 @@ import {
   type SonarwaReimbursementDesk,
 } from './domain';
 import { SONARWA_PRODUCTIONS_ENDPOINTS } from './endpoints';
-import {
-  newId,
-  readProductionsStore,
-  writeProductionsStore,
-} from './mock-store';
 import { normalizeContractKey } from './normalize-contract-key';
 
 async function readJson(response: Response): Promise<unknown> {
@@ -98,7 +93,11 @@ function mapImport(raw: unknown): SonarwaProductionImport {
     createdByName: String(row.createdByName || asRecord(row.createdBy).name || 'Finance'),
     postedAt: typeof row.postedAt === 'string' ? row.postedAt : undefined,
     postedByName:
-      typeof row.postedByName === 'string' ? row.postedByName : undefined,
+      typeof row.postedByName === 'string'
+        ? row.postedByName
+        : typeof asRecord(row.postedBy).name === 'string'
+          ? String(asRecord(row.postedBy).name)
+          : undefined,
     notes: typeof row.notes === 'string' ? row.notes : undefined,
   };
 }
@@ -260,14 +259,13 @@ function mapContract(raw: unknown): SonarwaProductionContract {
   };
 }
 
-function monthMatches(
-  rawDate: string | undefined,
-  year: number,
-  month: number,
-): boolean {
-  const date = parseClaimFormDate(rawDate);
-  if (!date) return false;
-  return date.getFullYear() === year && date.getMonth() + 1 === month;
+function mutationHeaders(
+  extra?: Record<string, string>,
+): Record<string, string> {
+  return {
+    'Idempotency-Key': newIdempotencyKey(),
+    ...extra,
+  };
 }
 
 export function useSonarwaProductionsApi() {
@@ -282,25 +280,10 @@ export function useSonarwaProductionsApi() {
       const response = await apiFetch(
         SONARWA_PRODUCTIONS_ENDPOINTS.listImports(params),
       );
-      if (response.ok) {
-        return asArray(await readJson(response)).map(mapImport);
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to list imports'));
       }
-      const store = readProductionsStore();
-      return store.imports
-        .filter((row) => {
-          if (params?.periodYear && row.periodYear !== params.periodYear) {
-            return false;
-          }
-          if (params?.periodMonth && row.periodMonth !== params.periodMonth) {
-            return false;
-          }
-          if (params?.status && row.status !== params.status) return false;
-          return true;
-        })
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return asArray(await readJson(response)).map(mapImport);
     },
     [apiFetch],
   );
@@ -313,23 +296,15 @@ export function useSonarwaProductionsApi() {
       contracts: SonarwaProductionContract[];
     } | null> => {
       const response = await apiFetch(SONARWA_PRODUCTIONS_ENDPOINTS.getImport(id));
-      if (response.ok) {
-        const data = unwrapData<unknown>(await readJson(response));
-        const row = asRecord(data);
-        return {
-          import: mapImport(row.import ?? data),
-          contracts: asArray(row.contracts).map(mapContract),
-        };
-      }
-      if (response.status !== 404) {
+      if (response.status === 404) return null;
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to load import'));
       }
-      const store = readProductionsStore();
-      const found = store.imports.find((row) => row.id === id);
-      if (!found) return null;
+      const data = unwrapData<unknown>(await readJson(response));
+      const row = asRecord(data);
       return {
-        import: found,
-        contracts: store.contracts.filter((c) => c.importId === id),
+        import: mapImport(row.import ?? data),
+        contracts: asArray(row.contracts).map(mapContract),
       };
     },
     [apiFetch],
@@ -348,7 +323,7 @@ export function useSonarwaProductionsApi() {
         SONARWA_PRODUCTIONS_ENDPOINTS.createImport(),
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             module: input.module ?? 'livestock',
             periodYear: input.periodYear,
@@ -364,81 +339,24 @@ export function useSonarwaProductionsApi() {
           }),
         },
       );
-      if (response.ok) {
-        return mapImport(unwrapData<unknown>(await readJson(response)));
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to create import'));
       }
-
-      const store = readProductionsStore();
-      const id = newId('spi');
-      const createdAt = new Date().toISOString();
-      const record: SonarwaProductionImport = {
-        id,
-        module: 'livestock',
-        periodYear: input.periodYear,
-        periodMonth: input.periodMonth,
-        sourceFileName: input.sourceFileName,
-        currency: 'RWF',
-        vetCommissionAmount: input.vetCommissionAmount,
-        companyCommissionAmount: input.companyCommissionAmount,
-        vatAmount: input.vatAmount,
-        totalAmount: input.totalAmount,
-        fileCommissionPlusVatSum: input.fileCommissionPlusVatSum,
-        contractCount: input.contracts.length,
-        status: 'DRAFT',
-        createdAt,
-        createdByName: input.createdByName?.trim() || 'Finance',
-        notes: input.notes,
-      };
-      const contracts: SonarwaProductionContract[] = input.contracts.map(
-        (row, index) => ({
-          ...row,
-          id: newId('spc'),
-          importId: id,
-          periodYear: input.periodYear,
-          periodMonth: input.periodMonth,
-          rowIndex: row.rowIndex ?? index,
-        }),
-      );
-      store.imports.unshift(record);
-      store.contracts.push(...contracts);
-      writeProductionsStore(store);
-      return record;
+      return mapImport(unwrapData<unknown>(await readJson(response)));
     },
     [apiFetch],
   );
 
   const postImport = useCallback(
-    async (id: string, postedByName?: string): Promise<SonarwaProductionImport> => {
+    async (id: string, _postedByName?: string): Promise<SonarwaProductionImport> => {
       const response = await apiFetch(
         SONARWA_PRODUCTIONS_ENDPOINTS.postImport(id),
-        { method: 'POST' },
+        { method: 'POST', headers: mutationHeaders() },
       );
-      if (response.ok) {
-        return mapImport(unwrapData<unknown>(await readJson(response)));
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to post import'));
       }
-      const store = readProductionsStore();
-      const index = store.imports.findIndex((row) => row.id === id);
-      if (index < 0) throw new Error('Import not found');
-      const current = store.imports[index]!;
-      if (current.status !== 'DRAFT') {
-        throw new Error('Only draft imports can be posted');
-      }
-      assertImportAmountsConsistent(current);
-      const updated: SonarwaProductionImport = {
-        ...current,
-        status: 'POSTED',
-        postedAt: new Date().toISOString(),
-        postedByName: postedByName?.trim() || 'Finance',
-      };
-      store.imports[index] = updated;
-      writeProductionsStore(store);
-      return updated;
+      return mapImport(unwrapData<unknown>(await readJson(response)));
     },
     [apiFetch],
   );
@@ -453,65 +371,10 @@ export function useSonarwaProductionsApi() {
       const response = await apiFetch(
         SONARWA_PRODUCTIONS_ENDPOINTS.listContracts(params),
       );
-      if (response.ok) {
-        return asArray(await readJson(response)).map(mapContract);
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to list contracts'));
       }
-      const store = readProductionsStore();
-      const key = params.contractKey
-        ? normalizeContractKey(params.contractKey)
-        : '';
-      return store.contracts.filter((row) => {
-        if (params.importId && row.importId !== params.importId) return false;
-        if (params.periodYear && row.periodYear !== params.periodYear) {
-          return false;
-        }
-        if (params.periodMonth && row.periodMonth !== params.periodMonth) {
-          return false;
-        }
-        if (key && row.contractKey !== key) return false;
-        return true;
-      });
-    },
-    [apiFetch],
-  );
-
-  const estimatePaidToVets = useCallback(
-    async (periodYear: number, periodMonth: number): Promise<number> => {
-      try {
-        const response = await apiFetch(
-          EXTERNAL_VET_COMMISSION_ENDPOINTS.listBatches({ status: 'PAID' }),
-        );
-        if (!response.ok) return 0;
-        const summaries = asArray(await readJson(response));
-        let paid = 0;
-        for (const summary of summaries) {
-          const id = String(asRecord(summary).id ?? '');
-          if (!id) continue;
-          const detailResponse = await apiFetch(
-            EXTERNAL_VET_COMMISSION_ENDPOINTS.getBatch(id),
-          );
-          if (!detailResponse.ok) continue;
-          const batch = asRecord(
-            unwrapData<unknown>(await readJson(detailResponse)),
-          );
-          const lines = asArray(batch.lines);
-          for (const lineRaw of lines) {
-            const line = asRecord(lineRaw);
-            if (String(line.lineStatus ?? '').toUpperCase() === 'REJECTED') {
-              continue;
-            }
-            const dateRaw = String(line.prodDate || line.effecDate || '');
-            if (!monthMatches(dateRaw, periodYear, periodMonth)) continue;
-            paid += Number(line.vetCommission) || 0;
-          }
-        }
-        return paid;
-      } catch {
-        return 0;
-      }
+      return asArray(await readJson(response)).map(mapContract);
     },
     [apiFetch],
   );
@@ -524,63 +387,26 @@ export function useSonarwaProductionsApi() {
       const response = await apiFetch(
         SONARWA_PRODUCTIONS_ENDPOINTS.periodSummary(periodYear, periodMonth),
       );
-      if (response.ok) {
-        const row = asRecord(unwrapData<unknown>(await readJson(response)));
-        return {
-          periodYear,
-          periodMonth,
-          importCount: Number(row.importCount) || 0,
-          contractCount: Number(row.contractCount) || 0,
-          importedVetCommission: Number(row.importedVetCommission) || 0,
-          importedCompanyCommission: Number(row.importedCompanyCommission) || 0,
-          importedVat: Number(row.importedVat) || 0,
-          importedTotal: Number(row.importedTotal) || 0,
-          paidToVets: Number(row.paidToVets) || 0,
-          stillOwedToVets: Number(row.stillOwedToVets) || 0,
-        };
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(
           await errorMessage(response, 'Failed to load period summary'),
         );
       }
-
-      const store = readProductionsStore();
-      const posted = store.imports.filter(
-        (row) =>
-          row.status === 'POSTED' &&
-          row.periodYear === periodYear &&
-          row.periodMonth === periodMonth,
-      );
-      const importIds = new Set(posted.map((row) => row.id));
-      const contractCount = store.contracts.filter((c) =>
-        importIds.has(c.importId),
-      ).length;
-      const importedVetCommission = posted.reduce(
-        (sum, row) => sum + row.vetCommissionAmount,
-        0,
-      );
-      const importedCompanyCommission = posted.reduce(
-        (sum, row) => sum + row.companyCommissionAmount,
-        0,
-      );
-      const importedVat = posted.reduce((sum, row) => sum + row.vatAmount, 0);
-      const importedTotal = posted.reduce((sum, row) => sum + row.totalAmount, 0);
-      const paidToVets = await estimatePaidToVets(periodYear, periodMonth);
+      const row = asRecord(unwrapData<unknown>(await readJson(response)));
       return {
         periodYear,
         periodMonth,
-        importCount: posted.length,
-        contractCount,
-        importedVetCommission,
-        importedCompanyCommission,
-        importedVat,
-        importedTotal,
-        paidToVets,
-        stillOwedToVets: Math.max(0, importedVetCommission - paidToVets),
+        importCount: Number(row.importCount) || 0,
+        contractCount: Number(row.contractCount) || 0,
+        importedVetCommission: Number(row.importedVetCommission) || 0,
+        importedCompanyCommission: Number(row.importedCompanyCommission) || 0,
+        importedVat: Number(row.importedVat) || 0,
+        importedTotal: Number(row.importedTotal) || 0,
+        paidToVets: Number(row.paidToVets) || 0,
+        stillOwedToVets: Number(row.stillOwedToVets) || 0,
       };
     },
-    [apiFetch, estimatePaidToVets],
+    [apiFetch],
   );
 
   const lookupContracts = useCallback(
@@ -596,52 +422,27 @@ export function useSonarwaProductionsApi() {
         SONARWA_PRODUCTIONS_ENDPOINTS.lookupContracts(),
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ contractKeys: keys }),
         },
       );
-      if (response.ok) {
-        return asArray(await readJson(response)).map((raw) => {
-          const row = asRecord(raw);
-          return {
-            contractKey: String(row.contractKey ?? ''),
-            periodYear: Number(row.periodYear) || 0,
-            periodMonth: Number(row.periodMonth) || 0,
-            contractRaw: String(row.contractRaw ?? ''),
-            importId: String(row.importId ?? ''),
-            transactionDate:
-              typeof row.transactionDate === 'string'
-                ? row.transactionDate
-                : undefined,
-          };
-        });
-      }
-      if (response.status !== 404) {
+      if (!response.ok) {
         throw new Error(await errorMessage(response, 'Failed to lookup contracts'));
       }
-
-      const store = readProductionsStore();
-      const postedIds = new Set(
-        store.imports.filter((row) => row.status === 'POSTED').map((row) => row.id),
-      );
-      const hits: SonarwaProductionsLookupHit[] = [];
-      const seen = new Set<string>();
-      for (const contract of store.contracts) {
-        if (!postedIds.has(contract.importId)) continue;
-        if (!keys.includes(contract.contractKey)) continue;
-        const dedupe = `${contract.contractKey}:${contract.periodYear}-${contract.periodMonth}`;
-        if (seen.has(dedupe)) continue;
-        seen.add(dedupe);
-        hits.push({
-          contractKey: contract.contractKey,
-          periodYear: contract.periodYear,
-          periodMonth: contract.periodMonth,
-          contractRaw: contract.contractRaw,
-          importId: contract.importId,
-          transactionDate: contract.transactionDate,
-        });
-      }
-      return hits;
+      return asArray(await readJson(response)).map((raw) => {
+        const row = asRecord(raw);
+        return {
+          contractKey: String(row.contractKey ?? ''),
+          periodYear: Number(row.periodYear) || 0,
+          periodMonth: Number(row.periodMonth) || 0,
+          contractRaw: String(row.contractRaw ?? ''),
+          importId: String(row.importId ?? ''),
+          transactionDate:
+            typeof row.transactionDate === 'string'
+              ? row.transactionDate
+              : undefined,
+        };
+      });
     },
     [apiFetch],
   );
@@ -703,6 +504,7 @@ export function useSonarwaProductionsApi() {
       }
       const response = await apiFetch(SONARWA_PRODUCTIONS_ENDPOINTS.scanImport(), {
         method: 'POST',
+        headers: mutationHeaders(),
         body,
       });
       if (!response.ok) {
@@ -748,7 +550,7 @@ export function useSonarwaProductionsApi() {
         EXTERNAL_VET_COMMISSION_ENDPOINTS.markReimbursedBySonarwa(),
         {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: mutationHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             batchIds: input.batchIds,
             ids: input.batchIds,

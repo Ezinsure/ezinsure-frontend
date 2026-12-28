@@ -421,7 +421,10 @@ function UploadedSheets({
             <tr key={row.id} className="border-t border-slate-100">
               <td className="px-3 py-2">
                 <div className="font-medium text-slate-900">{row.sourceFileName}</div>
-                <div className="text-xs text-slate-500">{row.createdByName}</div>
+                <div className="text-xs text-slate-500">
+                  {row.createdByName}
+                  {row.postedByName ? ` · posted by ${row.postedByName}` : ''}
+                </div>
               </td>
               <td className="px-3 py-2 whitespace-nowrap">{uploadedAt(row.createdAt)}</td>
               <td className="px-3 py-2 tabular-nums">{row.contractCount}</td>

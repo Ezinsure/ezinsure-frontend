@@ -1184,6 +1184,20 @@ export function BatchDetailPanel({
                                     <LineVerificationBadge
                                       status={line.verificationStatus}
                                     />
+                                    {line.verifiedByName || line.verifiedAt ? (
+                                      <span className="text-[10px] text-slate-500">
+                                        {[
+                                          line.verifiedByName,
+                                          line.verifiedAt
+                                            ? new Date(
+                                                line.verifiedAt,
+                                              ).toLocaleString()
+                                            : null,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ')}
+                                      </span>
+                                    ) : null}
                                     {canVerifyLines &&
                                     line.lineStatus !== 'REJECTED' ? (
                                       <div className="flex flex-wrap gap-1">
